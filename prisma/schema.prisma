@@ -1,0 +1,504 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model app_config {
+  key        String   @id
+  value      Json
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model characters {
+  id                Int                 @id @db.SmallInt
+  code              String              @unique
+  name              String
+  role              String
+  base_damage       Int
+  base_health       Int
+  base_defense      Int
+  spawn_cost_red    Int                 @default(0)
+  spawn_cost_white  Int                 @default(0)
+  cooldown_ms       Int
+  price_coins       Int?
+  price_rau         Int?
+  is_default        Boolean             @default(false)
+  player_characters player_characters[]
+  players           players[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model chat_conversations {
+  id                                          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind                                        String
+  match_id                                    String?                @db.Uuid
+  dm_low                                      String?                @db.Uuid
+  dm_high                                     String?                @db.Uuid
+  created_at                                  DateTime               @default(now()) @db.Timestamptz(6)
+  players_chat_conversations_dm_highToplayers players?               @relation("chat_conversations_dm_highToplayers", fields: [dm_high], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  players_chat_conversations_dm_lowToplayers  players?               @relation("chat_conversations_dm_lowToplayers", fields: [dm_low], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  matches                                     matches?               @relation(fields: [match_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chat_messages                               chat_messages[]
+  conversation_members                        conversation_members[]
+
+  @@unique([dm_low, dm_high])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model chat_messages {
+  id                   BigInt                 @id @default(autoincrement())
+  conversation_id      String                 @db.Uuid
+  sender_id            String                 @db.Uuid
+  text                 String?
+  sticker_id           String?
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  chat_conversations   chat_conversations     @relation(fields: [conversation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  players              players                @relation(fields: [sender_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  stickers             stickers?              @relation(fields: [sticker_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  conversation_members conversation_members[]
+
+  @@index([conversation_id, id(sort: Desc)], map: "chat_messages_conv_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model conversation_members {
+  conversation_id      String             @db.Uuid
+  player_id            String             @db.Uuid
+  is_pinned            Boolean            @default(false)
+  pinned_order         Int?               @db.SmallInt
+  is_hidden            Boolean            @default(false)
+  last_read_message_id BigInt?
+  chat_conversations   chat_conversations @relation(fields: [conversation_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  chat_messages        chat_messages?     @relation(fields: [last_read_message_id], references: [id], onUpdate: NoAction)
+  players              players            @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([conversation_id, player_id])
+  @@index([player_id, is_hidden], map: "conversation_members_player_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model currency_transactions {
+  id              BigInt   @id @default(autoincrement())
+  player_id       String   @db.Uuid
+  currency        String
+  delta           BigInt
+  balance_after   BigInt
+  reason          String
+  ref_type        String?
+  ref_id          String?
+  idempotency_key String?  @unique
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  players         players  @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([player_id, created_at(sort: Desc)], map: "currency_tx_player_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model friendships {
+  player_low                                String    @db.Uuid
+  player_high                               String    @db.Uuid
+  requested_by                              String    @db.Uuid
+  status                                    String    @default("pending")
+  created_at                                DateTime  @default(now()) @db.Timestamptz(6)
+  responded_at                              DateTime? @db.Timestamptz(6)
+  players_friendships_player_highToplayers  players   @relation("friendships_player_highToplayers", fields: [player_high], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  players_friendships_player_lowToplayers   players   @relation("friendships_player_lowToplayers", fields: [player_low], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  players_friendships_requested_byToplayers players   @relation("friendships_requested_byToplayers", fields: [requested_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([player_low, player_high])
+  @@index([player_high, status], map: "friendships_high_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model gacha_banners {
+  id                 Int                  @id @default(autoincrement())
+  name               String
+  starts_at          DateTime?            @db.Timestamptz(6)
+  ends_at            DateTime?            @db.Timestamptz(6)
+  pity_max           Int                  @default(50)
+  milestone_target   Int                  @default(30)
+  is_active          Boolean              @default(true)
+  gacha_history      gacha_history[]
+  gacha_milestones   gacha_milestones[]
+  gacha_rewards      gacha_rewards[]
+  player_gacha_state player_gacha_state[]
+}
+
+model gacha_history {
+  id            BigInt        @id @default(autoincrement())
+  player_id     String        @db.Uuid
+  banner_id     Int
+  batch_id      String        @db.Uuid
+  reward_id     Int
+  rarity        String
+  pity_before   Int
+  created_at    DateTime      @default(now()) @db.Timestamptz(6)
+  gacha_banners gacha_banners @relation(fields: [banner_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players       players       @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  gacha_rewards gacha_rewards @relation(fields: [reward_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([player_id, created_at(sort: Desc)], map: "gacha_history_player_idx")
+}
+
+model gacha_milestone_claims {
+  player_id        String           @db.Uuid
+  banner_id        Int
+  pulls_required   Int
+  claimed_at       DateTime         @default(now()) @db.Timestamptz(6)
+  gacha_milestones gacha_milestones @relation(fields: [banner_id, pulls_required], references: [banner_id, pulls_required], onDelete: NoAction, onUpdate: NoAction)
+  players          players          @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, banner_id, pulls_required])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model gacha_milestones {
+  banner_id              Int
+  pulls_required         Int
+  reward                 Json
+  gacha_milestone_claims gacha_milestone_claims[]
+  gacha_banners          gacha_banners            @relation(fields: [banner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([banner_id, pulls_required])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model gacha_rewards {
+  id            Int             @id @default(autoincrement())
+  banner_id     Int
+  rarity        String
+  reward_type   String
+  reward_ref    String?
+  amount        Int             @default(1)
+  weight        Int
+  gacha_history gacha_history[]
+  gacha_banners gacha_banners   @relation(fields: [banner_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([banner_id, rarity], map: "gacha_rewards_banner_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model items {
+  id                                                     String             @id
+  name                                                   String
+  kind                                                   String
+  description                                            String?
+  sort_order                                             Int                @default(0) @db.SmallInt
+  market_listings_market_listings_give_item_idToitems    market_listings[]  @relation("market_listings_give_item_idToitems")
+  market_listings_market_listings_receive_item_idToitems market_listings[]  @relation("market_listings_receive_item_idToitems")
+  player_inventory                                       player_inventory[]
+}
+
+model maps {
+  id                       String                     @id
+  name                     String
+  allow_in_ranked          Boolean                    @default(false)
+  is_coming_soon           Boolean                    @default(false)
+  sort_order               Int                        @default(0) @db.SmallInt
+  matches                  matches[]
+  player_match_preferences player_match_preferences[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model market_listings {
+  id                                           BigInt    @id @default(autoincrement())
+  seller_id                                    String    @db.Uuid
+  buyer_id                                     String?   @db.Uuid
+  give_type                                    String
+  give_item_id                                 String?
+  give_amount                                  Int
+  receive_type                                 String
+  receive_item_id                              String?
+  receive_amount                               Int
+  status                                       String    @default("open")
+  created_at                                   DateTime  @default(now()) @db.Timestamptz(6)
+  completed_at                                 DateTime? @db.Timestamptz(6)
+  players_market_listings_buyer_idToplayers    players?  @relation("market_listings_buyer_idToplayers", fields: [buyer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  items_market_listings_give_item_idToitems    items?    @relation("market_listings_give_item_idToitems", fields: [give_item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  items_market_listings_receive_item_idToitems items?    @relation("market_listings_receive_item_idToitems", fields: [receive_item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players_market_listings_seller_idToplayers   players   @relation("market_listings_seller_idToplayers", fields: [seller_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([seller_id, created_at(sort: Desc)], map: "market_seller_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model match_participants {
+  match_id     String  @db.Uuid
+  player_id    String  @db.Uuid
+  team         Int     @db.SmallInt
+  is_spectator Boolean @default(false)
+  loadout      Json    @default("{}")
+  result       String?
+  coins_delta  Int     @default(0)
+  rau_delta    Int     @default(0)
+  exp_delta    Int     @default(0)
+  rp_delta     Int     @default(0)
+  matches      matches @relation(fields: [match_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  players      players @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([match_id, player_id])
+  @@index([player_id, match_id(sort: Desc)], map: "match_participants_player_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model matches {
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  play_type          String
+  team_mode          String
+  map_id             String
+  bot_difficulty     String?
+  custom_config      Json?
+  season_id          Int?
+  winner_team        Int?                 @db.SmallInt
+  started_at         DateTime             @default(now()) @db.Timestamptz(6)
+  ended_at           DateTime?            @db.Timestamptz(6)
+  chat_conversations chat_conversations[]
+  match_participants match_participants[]
+  maps               maps                 @relation(fields: [map_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  seasons            seasons?             @relation(fields: [season_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([started_at(sort: Desc)], map: "matches_started_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model player_characters {
+  player_id     String     @db.Uuid
+  character_id  Int        @db.SmallInt
+  damage_level  Int        @default(0) @db.SmallInt
+  health_level  Int        @default(0) @db.SmallInt
+  defense_level Int        @default(0) @db.SmallInt
+  unlocked_at   DateTime   @default(now()) @db.Timestamptz(6)
+  characters    characters @relation(fields: [character_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players       players    @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, character_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model player_gacha_state {
+  player_id          String        @db.Uuid
+  banner_id          Int
+  pity_count         Int           @default(0)
+  milestone_progress Int           @default(0)
+  gacha_banners      gacha_banners @relation(fields: [banner_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players            players       @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, banner_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an index with non-default null sort order and requires additional setup for migrations. Visit https://pris.ly/d/default-index-null-ordering for more info.
+model player_inventory {
+  player_id        String    @db.Uuid
+  item_id          String
+  quantity         Int       @default(0)
+  last_received_at DateTime? @db.Timestamptz(6)
+  items            items     @relation(fields: [item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players          players   @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, item_id])
+  @@index([player_id, last_received_at(sort: Desc)], map: "player_inventory_recent_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model player_match_preferences {
+  player_id      String   @id @db.Uuid
+  play_type      String   @default("Normal")
+  team_mode      String   @default("1v1")
+  map_id         String?
+  bot_difficulty String   @default("Easy")
+  custom_config  Json     @default("{}")
+  updated_at     DateTime @default(now()) @db.Timestamptz(6)
+  maps           maps?    @relation(fields: [map_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players        players  @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model player_one_time_claims {
+  player_id  String   @db.Uuid
+  claim_key  String
+  claimed_at DateTime @default(now()) @db.Timestamptz(6)
+  players    players  @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([player_id, claim_key])
+}
+
+model player_skins {
+  player_id   String   @db.Uuid
+  skin_id     String
+  acquired_at DateTime @default(now()) @db.Timestamptz(6)
+  players     players  @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  skins       skins    @relation(fields: [skin_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([player_id, skin_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model players {
+  id                                                     String                    @id @db.Uuid
+  player_code                                            String                    @unique @db.Char(6)
+  display_name                                           String                    @db.VarChar(24)
+  avatar_style_index                                     Int                       @default(0) @db.SmallInt
+  level                                                  Int                       @default(1)
+  exp                                                    Int                       @default(0)
+  coins                                                  BigInt                    @default(0)
+  rau                                                    BigInt                    @default(0)
+  gacha_tickets                                          Int                       @default(0)
+  rank_tier                                              Int                       @default(0) @db.SmallInt
+  rank_points                                            Int                       @default(0)
+  highest_rank_tier                                      Int                       @default(0) @db.SmallInt
+  total_matches                                          Int                       @default(0)
+  total_wins                                             Int                       @default(0)
+  selected_character_id                                  Int                       @default(0) @db.SmallInt
+  equipped_skin_id                                       String                    @default("outfit_default")
+  created_at                                             DateTime                  @default(now()) @db.Timestamptz(6)
+  updated_at                                             DateTime                  @default(now()) @db.Timestamptz(6)
+  chat_conversations_chat_conversations_dm_highToplayers chat_conversations[]      @relation("chat_conversations_dm_highToplayers")
+  chat_conversations_chat_conversations_dm_lowToplayers  chat_conversations[]      @relation("chat_conversations_dm_lowToplayers")
+  chat_messages                                          chat_messages[]
+  conversation_members                                   conversation_members[]
+  currency_transactions                                  currency_transactions[]
+  friendships_friendships_player_highToplayers           friendships[]             @relation("friendships_player_highToplayers")
+  friendships_friendships_player_lowToplayers            friendships[]             @relation("friendships_player_lowToplayers")
+  friendships_friendships_requested_byToplayers          friendships[]             @relation("friendships_requested_byToplayers")
+  gacha_history                                          gacha_history[]
+  gacha_milestone_claims                                 gacha_milestone_claims[]
+  market_listings_market_listings_buyer_idToplayers      market_listings[]         @relation("market_listings_buyer_idToplayers")
+  market_listings_market_listings_seller_idToplayers     market_listings[]         @relation("market_listings_seller_idToplayers")
+  match_participants                                     match_participants[]
+  player_characters                                      player_characters[]
+  player_gacha_state                                     player_gacha_state[]
+  player_inventory                                       player_inventory[]
+  player_match_preferences                               player_match_preferences?
+  player_one_time_claims                                 player_one_time_claims[]
+  player_skins                                           player_skins[]
+  skins                                                  skins                     @relation(fields: [equipped_skin_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rank_tiers_players_highest_rank_tierTorank_tiers       rank_tiers                @relation("players_highest_rank_tierTorank_tiers", fields: [highest_rank_tier], references: [tier], onDelete: NoAction, onUpdate: NoAction)
+  users                                                  users                     @relation(fields: [id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  rank_tiers_players_rank_tierTorank_tiers               rank_tiers                @relation("players_rank_tierTorank_tiers", fields: [rank_tier], references: [tier], onDelete: NoAction, onUpdate: NoAction)
+  characters                                             characters                @relation(fields: [selected_character_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  season_reward_claims                                   season_reward_claims[]
+  topup_orders                                           topup_orders[]
+
+  @@index([rank_points(sort: Desc), id], map: "players_leaderboard_idx")
+  @@index([display_name(ops: raw("gin_trgm_ops"))], map: "players_name_trgm_idx", type: Gin)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model rank_tiers {
+  tier                                          Int                    @id @db.SmallInt
+  name                                          String                 @unique
+  min_rp                                        Int                    @unique
+  reward_coins                                  Int                    @default(0)
+  reward_rau                                    Int                    @default(0)
+  reward_gacha_tickets                          Int                    @default(0)
+  players_players_highest_rank_tierTorank_tiers players[]              @relation("players_highest_rank_tierTorank_tiers")
+  players_players_rank_tierTorank_tiers         players[]              @relation("players_rank_tierTorank_tiers")
+  season_reward_claims                          season_reward_claims[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model refresh_tokens {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id     String    @db.Uuid
+  token_hash  String    @unique
+  device_info String?
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  expires_at  DateTime  @db.Timestamptz(6)
+  revoked_at  DateTime? @db.Timestamptz(6)
+  users       users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model season_reward_claims {
+  player_id  String     @db.Uuid
+  season_id  Int
+  tier       Int        @db.SmallInt
+  claimed_at DateTime   @default(now()) @db.Timestamptz(6)
+  players    players    @relation(fields: [player_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  seasons    seasons    @relation(fields: [season_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rank_tiers rank_tiers @relation(fields: [tier], references: [tier], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([player_id, season_id, tier])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model seasons {
+  id                   Int                    @id @default(autoincrement())
+  name                 String
+  starts_at            DateTime               @db.Timestamptz(6)
+  ends_at              DateTime               @db.Timestamptz(6)
+  matches              matches[]
+  season_reward_claims season_reward_claims[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model skins {
+  id           String         @id
+  name         String
+  price_coins  Int?
+  price_rau    Int?
+  is_default   Boolean        @default(false)
+  player_skins player_skins[]
+  players      players[]
+}
+
+model sticker_packs {
+  id       String     @id
+  name     String
+  stickers stickers[]
+}
+
+model stickers {
+  id            String          @id
+  pack_id       String
+  chat_messages chat_messages[]
+  sticker_packs sticker_packs   @relation(fields: [pack_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model topup_orders {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  player_id       String      @db.Uuid
+  pack_id         String
+  amount_vnd      Int
+  provider        String
+  provider_txn_id String?
+  status          String      @default("pending")
+  created_at      DateTime    @default(now()) @db.Timestamptz(6)
+  paid_at         DateTime?   @db.Timestamptz(6)
+  topup_packs     topup_packs @relation(fields: [pack_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  players         players     @relation(fields: [player_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([provider, provider_txn_id])
+  @@index([player_id, created_at(sort: Desc)], map: "topup_orders_player_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model topup_packs {
+  id           String         @id
+  name         String
+  price_vnd    Int
+  coins        Int            @default(0)
+  rau          Int            @default(0)
+  is_active    Boolean        @default(true)
+  topup_orders topup_orders[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model users {
+  id                        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username                  String?          @db.VarChar(32)
+  password_hash             String?
+  email                     String?
+  google_sub                String?          @unique
+  status                    String           @default("active")
+  matchmaking_penalty_until DateTime?        @db.Timestamptz(6)
+  created_at                DateTime         @default(now()) @db.Timestamptz(6)
+  last_login_at             DateTime?        @db.Timestamptz(6)
+  players                   players?
+  refresh_tokens            refresh_tokens[]
+}
