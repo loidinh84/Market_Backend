@@ -1,0 +1,50 @@
+import { z } from "zod";
+import * as playerService from "../services/playerService.js";
+
+const renameSchema = z.object({
+  displayName: z
+    .string()
+    .trim()
+    .min(2, "Tên hiện thị quá ngắn!")
+    .max(24, "Tên hiển thị quá dài!"),
+});
+
+const selectCharacterSchema = z.object({
+  characterId: z.number().int().min(0),
+});
+
+const matchPreferencesSchema = z.object({
+  playType: z.enum(["Normal", "Ranked", "Bot", "Custom"]),
+  teamMode: z.enum(["1v1", "2v2"]),
+  mapId: z.string().min(1),
+  botDifficulty: z.enum(["Easy", "Medium", "Hard"]).default("Easy"),
+  customConfig: z.record(z.string(), z.unknown()).default({}),
+});
+
+export async function getProfile(req, res) {
+  const data = await playerService.getProfile(req.user.id);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function rename(req, res) {
+  const { displayName } = renameSchema.parse(req.body);
+
+  const data = await playerService.renamePlayer(req.user.id, displayName);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function selectCharacter(req, res) {
+  const { characterId } = selectCharacterSchema.parse(req.body);
+
+  const data = await playerService.selectCharacter(req.user.id, characterId);
+  res.status(200).json({ success: true, data });
+}
+
+export async function updateMatchPreferences(req, res) {
+  const body = matchPreferencesSchema.parse(req.body);
+  const data = await playerService.updateMatchPreferences(req.user.id, body);
+
+  res.status(200).json({ success: true, data });
+}
