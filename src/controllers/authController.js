@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { success, z } from "zod";
 import * as authService from "../services/authenService.js";
 
 const registerSchema = z.object({
@@ -10,6 +10,10 @@ const registerSchema = z.object({
 const loginSchema = z.object({
   username: z.string().trim().min(1, "Vui lòng nhập tài khoản!"),
   password: z.string().min(1, "Vui lòng nhập mật khẩu!"),
+});
+
+const refreshTokenSchema = z.object({
+  refreshToken: z.string().min(1, "Chưa đủ điều kiện!"),
 });
 
 export async function register(req, res) {
@@ -29,4 +33,33 @@ export async function login(req, res) {
 
   const data = await authService.login({ ...body, deviceInfo });
   res.status(200).json({ success: true, data });
+}
+
+export async function me(req, res) {
+  const data = await authService.getMe(req.user.id);
+
+  res.status(200).json({
+    success: true,
+    data,
+  });
+}
+
+export async function refresh(req, res) {
+  const { refreshToken } = refreshTokenSchema.parse(req.body);
+
+  const deviceInfo = req.headers["user-agent"] || null;
+
+  const data = await authService.refresh({ refreshToken, deviceInfo });
+  res.status(200).json({
+    success: true,
+    data,
+  });
+}
+
+export async function logout(req, res) {
+  const { refreshToken } = refreshTokenSchema.parse(req.body);
+
+  await authService.logout(refreshToken);
+
+  res.status(200).json({ success: true, message: "Đăng xuất thành công!" });
 }

@@ -7,6 +7,8 @@ import {
   hashToken,
 } from "../utils/token.js";
 import * as authRepo from "../repositories/authRepository.js";
+import { verifyRefreshToken } from "../utils/token.js";
+import { access } from "fs";
 
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -110,4 +112,79 @@ export async function login({ username, password, deviceInfo }) {
     user: { id: user.id, username: user.username },
     player: formatPlayer(user.players),
   };
+}
+
+export async function getMe(userId) {
+  const user = await authRepo.findUserById(userId);
+
+  if (!user) {
+    throw new AppError("Không tìm thấy tài khoản!", 404);
+  }
+
+  if (user.status !== "active") {
+    throw new AppError("Tài khoản đã bị khóa!", 403);
+  }
+
+  return {
+    user: {
+      id: user.id,
+      username: user.username,
+      status: user.status,
+      matchmakingPenaltyUntil: user.matchmaking_penalty_until,
+    },
+    player: formatPlayer(user.players),
+  };
+}
+
+export async function refresh({ refreshToken, deviceInfo }) {
+  try {
+    verifyRefreshToken(refreshToken);
+  } catch (err) {
+    throw new AppError("Phiên đăng nhập không hợp lệ hoặc hết hạn!", 401);
+  }
+
+  const tokenHash = hashToken(refreshToken);
+  const stored = await authRepo.findRefreshTokenByHash(tokenHash);
+
+  if (!stored || stored.revoked_at || stored.expires_at < new Date()) {
+    throw new AppError(
+      "Phiên đăng nhập đã hết hạn, vuii lòng đăng nhập lại",
+      401,
+    );
+  }
+
+  const user = stored.users;
+  if (!user || user.status !== "active") {
+    throw new AppError("Tài khoản không hợp lệ hoặc bị khóa!", 403);
+  }
+
+  const newAccessToken = signAccessToken(user);
+  const newRefreshToken = signRefreshToken(user);
+
+  const rotated = await authRepo.rotateRefreshToken({
+    oldTokenId: stored.id,
+    userId: user.id,
+    newTokenHash: hashToken(newRefreshToken),
+    deviceInfo,
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+  });
+
+  if (!rotated) {
+    throw new AppError(
+      "Phiên đăng nhập đang diễn ra trên máy khác, vui lòng đăng nhập lại!",
+      401,
+    );
+  }
+
+  return {
+    accessToken: newAccessToken,
+    refreshToken: newRefreshToken,
+    user: { id: user.id, username: user.name },
+    player: formatPlayer(user.players),
+  };
+}
+
+export async function logout(refreshToken) {
+  const tokenHash = hashToken(refreshToken);
+  await authRepo.revokeRefreshTokenHash(tokenHash);
 }
