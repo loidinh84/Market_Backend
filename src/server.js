@@ -1,10 +1,18 @@
 import "dotenv/config";
 import app from "./app.js";
 
-const PORT = process.env.PORT;
-if (!PORT) {
-  throw new Error("Missing required environment variable: PORT");
+const requiredEnv = [
+  "PORT",
+  "DATABASE_URL",
+  "JWT_ACCESS_SECRET",
+  "JWT_REFRESH_SECRET",
+];
+for (const key of requiredEnv) {
+  if (!process.env[key]) {
+    throw new Error(`Missing required environment variable: ${key}`);
+  }
 }
+const PORT = process.env.PORT;
 
 process.on("uncaughtException", (err) => {
   console.error("Uncaught Exception. Shutting down...", err);

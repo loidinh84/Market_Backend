@@ -1,0 +1,113 @@
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
+import { AppError } from "../utils/appError.js";
+import {
+  signAccessToken,
+  signRefreshToken,
+  hashToken,
+} from "../utils/token.js";
+import * as authRepo from "../repositories/authRepository.js";
+
+const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function formatPlayer(player) {
+  if (!player) return null;
+  return {
+    id: player.id,
+    playerCode: player.player_code,
+    displayName: player.display_name,
+    avatarStyleIndex: player.avatar_style_index,
+    level: player.level,
+    exp: player.exp,
+    coins: Number(player.coins),
+    rau: Number(player.rau),
+    gachaTickets: player.gacha_tickets,
+    rankTier: player.rank_tier,
+    rankPoints: player.rank_points,
+    highestRankTier: player.highest_rank_tier,
+    totalMatches: player.total_matches,
+    totalWins: player.total_wins,
+    selectedCharacterId: player.selected_character_id,
+    equippedSkinId: player.equipped_skin_id,
+  };
+}
+
+async function generateUniquePlayerCode() {
+  for (let i = 0; i < 10; i++) {
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const exists = await authRepo.isPlayerCodeTaken(code);
+
+    if (!exists) return code;
+  }
+
+  throw new AppError("Cannot generate player code, try again!", 500);
+}
+
+async function issueTokens(user, deviceInfo) {
+  const accessToken = signAccessToken(user);
+  const refreshToken = signRefreshToken(user);
+
+  await authRepo.saveRefreshToken({
+    userId: user.id,
+    tokenHash: hashToken(refreshToken),
+    deviceInfo,
+    expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+  });
+  return { accessToken, refreshToken };
+}
+
+export async function register({
+  username,
+  password,
+  displayName,
+  deviceInfo,
+}) {
+  const existing = await authRepo.findUserByUsername(username);
+  if (existing) {
+    throw new AppError("Tên tài khoản đã tồn tại!", 409);
+  }
+
+  const passwordHash = await bcrypt.hash(password, 10);
+  const playerCode = await generateUniquePlayerCode();
+  const finalDisplayName = (displayName || username).slice(0, 24);
+
+  const { user, player } = await authRepo.createUserWithStarterData({
+    username,
+    passwordHash,
+    displayName: finalDisplayName,
+    playerCode,
+  });
+
+  const tokens = await issueTokens(user, deviceInfo);
+
+  return {
+    ...tokens,
+    user: { id: user.id, username: user.username },
+    player: formatPlayer(player),
+  };
+}
+
+export async function login({ username, password, deviceInfo }) {
+  const user = await authRepo.findUserByUsername(username);
+  if (!user || !user.password_hash) {
+    throw new AppError("Sai tài khoản hoặc mật khẩu!", 401);
+  }
+
+  const isValid = await bcrypt.compare(password, user.password_hash);
+  if (!isValid) {
+    throw new AppError("Sai tài khoản hoặc mật khẩu!", 401);
+  }
+
+  if (user.status !== "active") {
+    throw new AppError("Tài khoản đã bị khóa!", 403);
+  }
+
+  await authRepo.updateLastLogin(user.id);
+  const tokens = await issueTokens(user, deviceInfo);
+
+  return {
+    ...tokens,
+    user: { id: user.id, username: user.username },
+    player: formatPlayer(user.players),
+  };
+}
