@@ -6,6 +6,7 @@ import errorHandler from "./middlewares/errorHandler.js";
 import authRoutes from "./routes/authRoutes.js";
 import systemRoutes from "./routes/systemRoutes.js";
 import playerRoutes from "./routes/playerRoutes.js";
+import ShopRoutes from "./routes/shopRoutes.js";
 
 const app = express();
 
@@ -16,6 +17,7 @@ app.use(helmet());
 app.use("/api/auth", authRoutes);
 app.use("/api/system", systemRoutes);
 app.use("/api/player", playerRoutes);
+app.use("/api/shop", ShopRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {

@@ -1,0 +1,132 @@
+import prisma from "../config/db.js";
+import { AppError } from "../utils/appError.js";
+import { spendCurrencyInTx } from "./economyRepository.js";
+
+export function findCharacterCatalogById(characterId) {
+  return prisma.characters.findUnique({
+    where: { id: characterId },
+  });
+}
+
+export function findOwnedCharacter(playerId, characterId) {
+  return prisma.player_characters.findUnique({
+    where: {
+      player_id_character_id: {
+        player_id: playerId,
+        character_id: characterId,
+      },
+    },
+  });
+}
+
+export function buyCharacterInTx({
+  playerId,
+  characterId,
+  currency,
+  price,
+  idempotencyKey,
+}) {
+  return prisma.$transaction(async (tx) => {
+    const alreadyOwned = await tx.player_characters.findUnique({
+      where: {
+        player_id_character_id: {
+          player_id: playerId,
+          character_id: characterId,
+        },
+      },
+    });
+
+    if (alreadyOwned) {
+      throw new AppError("Bạn đã sở hữu nhân vật này rồi!", 409);
+    }
+    const spent = await spendCurrencyInTx(tx, {
+      playerId,
+      currency,
+      amount: price,
+      reason: "buy_character",
+      refType: "character",
+      refId: String(characterId),
+      idempotencyKey,
+    });
+
+    if (!spent) {
+      throw new AppError("Không đủ số dư để mua nhân vật!", 400);
+    }
+
+    const unlocked = await tx.player_characters.create({
+      data: {
+        player_id: playerId,
+        character_id: characterId,
+      },
+    });
+
+    return {
+      characterId: unlocked.character_id,
+      unlockedAt: unlocked.unlocked_at,
+      transactionId: spent.transactionId,
+      balance: {
+        coins: spent.coins,
+        rau: spent.rau,
+      },
+    };
+  });
+}
+
+export function findSkinCatalogById(skinId) {
+  return prisma.skins.findUnique({
+    where: { id: skinId },
+  });
+}
+
+export function buySkinInTx({
+  playerId,
+  skinId,
+  currency,
+  price,
+  idempotencyKey,
+}) {
+  return prisma.$transaction(async (tx) => {
+    const alreadyOwned = await tx.player_skins.findUnique({
+      where: {
+        player_id_skin_id: {
+          player_id: playerId,
+          skin_id: skinId,
+        },
+      },
+    });
+    if (alreadyOwned) {
+      throw new AppError("Bạn đã sở hữu trang phục này rồi!", 409);
+    }
+
+    const spent = await spendCurrencyInTx(tx, {
+      playerId,
+      currency,
+      amount: price,
+      reason: "buy_skin",
+      refType: "skin",
+      refId: skinId,
+      idempotencyKey,
+    });
+
+    if (!spent) {
+      throw new AppError("Không đủ số dư để mua trang phục!", 400);
+    }
+
+    const unlocked = await tx.player_skins.create({
+      data: {
+        player_id: playerId,
+        skin_id: skinId,
+      },
+    });
+
+    return {
+      skinId: unlocked.skin_id,
+      acquiredAt: unlocked.acquired_at,
+      transactionId: spent.transactionId,
+      balance: {
+        coins: spent.coins,
+        rau: spent.rau,
+      },
+    };
+  });
+}
