@@ -6,18 +6,24 @@ import errorHandler from "./middlewares/errorHandler.js";
 import authRoutes from "./routes/authRoutes.js";
 import systemRoutes from "./routes/systemRoutes.js";
 import playerRoutes from "./routes/playerRoutes.js";
-import ShopRoutes from "./routes/shopRoutes.js";
+import shopRoutes from "./routes/shopRoutes.js";
+import topupRoutes from "./routes/topupRoutes.js";
 
 const app = express();
 
 app.use(cors());
-app.use(express.json());
 app.use(helmet());
+app.use(express.json({
+  verify: (req, _res, buf ) => {
+    req.rawBody = buf.toString("utf8");
+  }
+}));
 
 app.use("/api/auth", authRoutes);
 app.use("/api/system", systemRoutes);
 app.use("/api/player", playerRoutes);
-app.use("/api/shop", ShopRoutes);
+app.use("/api/shop", shopRoutes);
+app.use("/api/topup", topupRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {

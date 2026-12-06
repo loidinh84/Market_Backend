@@ -11,6 +11,12 @@ const buySkinSchema = z.object({
   currency: z.enum(["coins", "rau"]),
 });
 
+const transactionsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  currency: z.enum(["coins", "rau", "gacha_tickets"]).optional(),
+});
+
 export async function buyCharacter(req, res) {
   const { characterId, currency } = buyCharacterSchema.parse(req.body);
   const rawKey = req.headers["idempotency-key"];
@@ -38,6 +44,19 @@ export async function buySkin(req, res) {
     skinId,
     currency,
     idempotencyKey,
+  });
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function getTransactions(req, res) {
+  const { page, limit, currency } = transactionsQuerySchema.parse(req.query);
+
+  const data = await shopService.getTransactionHistory({
+    playerId: req.user.id,
+    currency,
+    page,
+    limit,
   });
 
   res.status(200).json({ success: true, data });

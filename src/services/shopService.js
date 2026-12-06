@@ -9,15 +9,11 @@ export async function buyCharacter({
   idempotencyKey = null,
 }) {
   if (idempotencyKey) {
-    const existingTx =
-      await economyRepo.findTransactionByIdempotencyKey(idempotencyKey);
+    const existingTx = await checkIdempotency(playerId, idempotencyKey);
     if (existingTx) {
-      if (existingTx.player_id !== playerId) {
-        throw new AppError("Giao dịch không hợp lệ!", 409);
-      }
       return {
         alreadyProcessed: true,
-        characterId,
+        characterId: Number(existingTx.ref_id),
         transactionId: existingTx.id.toString(),
         balanceAfter: Number(existingTx.balance_after),
       };
@@ -72,7 +68,7 @@ export async function buySkin({
   if (existingTx) {
     return {
       alreadyProcessed: true,
-      skinId,
+      skinId: existingTx.ref_id,
       transactionId: existingTx.id.toString(),
       balanceAfter: Number(existingTx.balance_after),
     };
@@ -99,4 +95,40 @@ export async function buySkin({
     price,
     idempotencyKey,
   });
+}
+
+export async function getTransactionHistory({
+  playerId,
+  currency = null,
+  page = 1,
+  limit = 20,
+}) {
+  const { items, total } = await economyRepo.findPlayerTransactions({
+    playerId,
+    currency,
+    page,
+    limit,
+  });
+
+  const totalPages = match.ceil(total / limit);
+
+  return {
+    items: items.map((t) => ({
+      id: t.id.toString(),
+      currency: t.currency,
+      delta: Number(t.delta),
+      balanceAfter: Number(t.balance_after),
+      reason: t.reason,
+      refType: t.ref_type,
+      refId: t.ref_id,
+      createdAt: t.created_at,
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+  };
 }

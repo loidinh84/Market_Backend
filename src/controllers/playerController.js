@@ -21,6 +21,10 @@ const matchPreferencesSchema = z.object({
   customConfig: z.record(z.string(), z.unknown()).default({}),
 });
 
+const equipSkinSchema = z.object({
+  skinId: z.string().trim().min(1, "Vui lòng chọn trang phục!"),
+});
+
 export async function getProfile(req, res) {
   const data = await playerService.getProfile(req.user.id);
 
@@ -45,6 +49,14 @@ export async function selectCharacter(req, res) {
 export async function updateMatchPreferences(req, res) {
   const body = matchPreferencesSchema.parse(req.body);
   const data = await playerService.updateMatchPreferences(req.user.id, body);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function equipSkin(req, res) {
+  const { skinId } = equipSkinSchema.parse(req.body);
+
+  const data = await playerService.equipSkin(req.user.id, skinId);
 
   res.status(200).json({ success: true, data });
 }
