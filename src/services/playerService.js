@@ -84,7 +84,10 @@ export async function renamePlayer(playerId, newDisplayName) {
     throw new AppError("Tên mới trùng với tên hiện tại!", 400);
   }
 
-  const result = await playerRepo.renamePlayerWithCard(playerId, newDisplayName);
+  const result = await playerRepo.renamePlayerWithCard(
+    playerId,
+    newDisplayName,
+  );
 
   if (!result) {
     throw new AppError("Bạn không đủ thẻ đổi tên!", 400);
@@ -138,6 +141,18 @@ export async function updateMatchPreferences(playerId, prefs) {
     teamMode: saved.team_mode,
     mapId: saved.map_id,
     botDifficulty: saved.bot_difficulty,
-    customConfig: saved.custom_config
+    customConfig: saved.custom_config,
+  };
+}
+
+export async function equipSkin(playerId, skinId) {
+  const owned = await playerRepo.findOwnedSkin(playerId, skinId);
+
+  if (!owned) {
+    throw new AppError("Bạn chưa sở hữu trang phục này!", 403);
   }
+
+  const updated = await playerRepo.updateEquippedSkin(playerId, skinId);
+
+  return { equippedSkinId: updated.equipped_skin_id };
 }

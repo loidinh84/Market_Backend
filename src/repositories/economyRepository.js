@@ -96,6 +96,7 @@ export async function addCurrencyInTx(
     where: { id: playerId },
     data: {
       [currency]: { increment: value },
+      updated_at: new Date(),
     },
     select: { coins: true, rau: true },
   });
@@ -120,4 +121,31 @@ export async function addCurrencyInTx(
     coins: Number(player.coins),
     rau: Number(player.rau),
   };
+}
+
+export async function findPlayerTransactions({
+  playerId,
+  currency = null,
+  page = 1,
+  limit = 20,
+}) {
+  const where = {
+    player_id: playerId,
+    ...(currency ? { currency } : {}),
+  };
+
+  const skip = (page - 1) * limit;
+  const [items, total] = await Promise.all([
+    prisma.currency_transactions.findMany({
+      where,
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      skip,
+      take: limit,
+    }),
+
+    prisma.currency_transactions.count({
+      where,
+    }),
+  ]);
+  return { items, total };
 }

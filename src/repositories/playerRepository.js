@@ -143,3 +143,27 @@ export function upsertMatchPreferences(playerId, prefs) {
     },
   });
 }
+
+export function findOwnedSkin(playerId, skinId) {
+  return prisma.player_skins.findUnique({
+    where: {
+      player_id_skin_id: {
+        player_id: playerId,
+        skin_id: skinId,
+      },
+    },
+  });
+}
+
+export function updateEquippedSkin(playerId, skinId) {
+  return prisma.players.update({
+    where: { id: playerId },
+    data: {
+      equipped_skin_id: skinId,
+      updated_at: new Date(),
+    },
+    select: {
+      equipped_skin_id: true,
+    },
+  });
+}

@@ -6,6 +6,7 @@ const requiredEnv = [
   "DATABASE_URL",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
+  "TOPUP_WEBHOOK_SECRET"
 ];
 for (const key of requiredEnv) {
   if (!process.env[key]) {
