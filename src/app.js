@@ -8,22 +8,28 @@ import systemRoutes from "./routes/systemRoutes.js";
 import playerRoutes from "./routes/playerRoutes.js";
 import shopRoutes from "./routes/shopRoutes.js";
 import topupRoutes from "./routes/topupRoutes.js";
+import characterRoutes from "./routes/characterRoutes.js";
+import gachaRoutes from "./routes/gachaRoutes.js";
 
 const app = express();
 
 app.use(cors());
 app.use(helmet());
-app.use(express.json({
-  verify: (req, _res, buf ) => {
-    req.rawBody = buf.toString("utf8");
-  }
-}));
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf.toString("utf8");
+    },
+  }),
+);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/system", systemRoutes);
 app.use("/api/player", playerRoutes);
 app.use("/api/shop", shopRoutes);
 app.use("/api/topup", topupRoutes);
+app.use("/api/characters", characterRoutes);
+app.use("/api/gacha", gachaRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {
