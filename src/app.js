@@ -11,6 +11,7 @@ import topupRoutes from "./routes/topupRoutes.js";
 import characterRoutes from "./routes/characterRoutes.js";
 import gachaRoutes from "./routes/gachaRoutes.js";
 import inventoryRoutes from "./routes/inventoryRoutes.js";
+import marketRoutes from "./routes/marketRoutes.js";
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.use("/api/topup", topupRoutes);
 app.use("/api/characters", characterRoutes);
 app.use("/api/gacha", gachaRoutes);
 app.use("/api/inventory", inventoryRoutes);
+app.use("/api/market", marketRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {
