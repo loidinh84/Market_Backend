@@ -173,3 +173,48 @@ export async function pullGacha({ playerId, count, idempotencyKey = null }) {
     idempotencyKey,
   });
 }
+
+export async function claimGachaMilestone({ playerId, pullsRequired }) {
+  const banner = await gachaRepo.findActiveBanner();
+  if (!banner) {
+    throw new AppError("Hiện chưa có sự kiện quay thưởng nào!", 404);
+  }
+
+  return gachaRepo.claimGachaMilestoneInTx({
+    playerId,
+    bannerId: banner.id,
+    pullsRequired,
+  });
+}
+
+export async function getGachaHistory({ playerId, page = 1, limit = 20 }) {
+  const { items, total } = await gachaRepo.findPlayerGachaHistory({
+    playerId,
+    page,
+    limit,
+  });
+
+  const totalPages = Math.ceil(total / limit);
+
+  return {
+    items: items.map((h) => ({
+      id: h.id.toString(),
+      bannerId: h.banner_id,
+      batchId: h.batch_id,
+      rewardId: h.reward_id,
+      rarity: h.rarity,
+      rewardType: h.gacha_rewards.reward_type,
+      rewardRef: h.gacha_rewards.reward_ref,
+      amount: h.gacha_rewards.amount,
+      pityBefore: h.pity_before,
+      createdAt: h.created_at,
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+  };
+}

@@ -374,3 +374,177 @@ export function executeGachaPullInTx({
     { timeout: 15000 },
   );
 }
+
+export function claimGachaMilestoneInTx({ playerId, bannerId, pullsRequired }) {
+  return prisma.$transaction(async (tx) => {
+    const milestone = await tx.gacha_milestones.findUnique({
+      where: {
+        banner_id_pulls_required: {
+          banner_id: bannerId,
+          pulls_required: pullsRequired,
+        },
+      },
+    });
+
+    if (!milestone) {
+      throw new AppError("Không tìm thấy mốc thưởng này!", 404);
+    }
+
+    const state = await tx.player_gacha_state.findUnique({
+      where: {
+        player_id_banner_id: {
+          player_id: playerId,
+          banner_id: bannerId,
+        },
+      },
+    });
+
+    const currentProgress = state?.milestone_progress ?? 0;
+    if (currentProgress < pullsRequired) {
+      throw new AppError(
+        `Bạn cần quay ít nhất ${pullsRequired} lượt (hiện tại: ${currentProgress})!`,
+        400,
+      );
+    }
+
+    try {
+      await tx.gacha_milestone_claims.create({
+        data: {
+          player_id: playerId,
+          banner_id: bannerId,
+          pulls_required: pullsRequired,
+        },
+      });
+    } catch (err) {
+      if (err.code === "P2002") {
+        throw new AppError("Bạn đã nhận phần thưởng mốc này rồi!", 409);
+      }
+      throw err;
+    }
+
+    const reward = milestone.reward ?? {};
+    const refId = `${bannerId}:${pullsRequired}`;
+    const keyPrefix = `gacha_milestone:${playerId}:${bannerId}:${pullsRequired}`;
+
+    if (Number.isInteger(reward.coins) && reward.coins > 0) {
+      await addCurrencyInTx(tx, {
+        playerId,
+        currency: "coins",
+        amount: reward.coins,
+        reason: "gacha_milestone",
+        refType: "gacha_milestone",
+        refId,
+        idempotencyKey: `${keyPrefix}:coins`,
+      });
+    }
+
+    if (Number.isInteger(reward.rau) && reward.rau > 0) {
+      await addCurrencyInTx(tx, {
+        playerId,
+        currency: "rau",
+        amount: reward.rau,
+        reason: "gacha_milestone",
+        refType: "gacha_milestone",
+        refId,
+        idempotencyKey: `${keyPrefix}:rau`,
+      });
+    }
+
+    if (Number.isInteger(reward.gachaTickets) && reward.gachaTickets > 0) {
+      const pTickets = await tx.players.update({
+        where: { id: playerId },
+        data: {
+          gacha_tickets: { increment: reward.gachaTickets },
+          updated_at: new Date(),
+        },
+        select: { gacha_tickets: true },
+      });
+
+      await tx.currency_transactions.create({
+        data: {
+          player_id: playerId,
+          currency: "gacha_tickets",
+          delta: BigInt(reward.gachaTickets),
+          balance_after: BigInt(pTickets.gacha_tickets),
+          reason: "gacha_milestone",
+          ref_type: "gacha_milestone",
+          ref_id: refId,
+          idempotency_key: `${keyPrefix}:tickets`,
+        },
+      });
+    }
+
+    if (
+      typeof reward.itemId === "string" &&
+      Number.isInteger(reward.amount) &&
+      reward.amount > 0
+    ) {
+      await tx.player_inventory.upsert({
+        where: {
+          player_id_item_id: {
+            player_id: playerId,
+            item_id: reward.itemId,
+          },
+        },
+        update: {
+          quantity: { increment: reward.amount },
+          last_received_at: new Date(),
+        },
+        create: {
+          player_id: playerId,
+          item_id: reward.itemId,
+          quantity: reward.amount,
+          last_received_at: new Date(),
+        },
+      });
+    }
+
+    const latestPlayer = await tx.players.findUnique({
+      where: { id: playerId },
+      select: { coins: true, rau: true, gacha_tickets: true },
+    });
+
+    return {
+      bannerId,
+      pullsRequired,
+      reward,
+      playerState: {
+        gachaTickets: latestPlayer.gacha_tickets,
+        balance: {
+          coins: Number(latestPlayer.coins),
+          rau: Number(latestPlayer.rau),
+        },
+      },
+    };
+  });
+}
+
+export async function findPlayerGachaHistory({
+  playerId,
+  page = 1,
+  limit = 20,
+}) {
+  const where = { player_id: playerId };
+  const skip = (page - 1) * limit;
+
+  const [items, total] = await Promise.all([
+    prisma.gacha_history.findMany({
+      where,
+      include: {
+        gacha_rewards: {
+          select: {
+            reward_type: true,
+            reward_ref: true,
+            amount: true,
+          },
+        },
+      },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      skip,
+      take: limit,
+    }),
+    prisma.gacha_history.count({ where }),
+  ]);
+
+  return { items, total };
+}
