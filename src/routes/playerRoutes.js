@@ -1,0 +1,14 @@
+import { Router } from "express";
+import { requireAuth } from "../middlewares/authMiddleware.js";
+import * as playerController from "../controllers/playerController.js";
+
+const router = Router();
+
+router.use(requireAuth);
+router.get("/profile", playerController.getProfile);
+router.patch("/name", playerController.rename);
+router.patch("/selected-character", playerController.selectCharacter);
+router.put("/match-preferences", playerController.updateMatchPreferences);
+router.patch("/equipped-skin", playerController.equipSkin);
+
+export default router;

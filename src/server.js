@@ -1,10 +1,20 @@
 import "dotenv/config";
+import prisma from "./config/db.js";
 import app from "./app.js";
 
-const PORT = process.env.PORT;
-if (!PORT) {
-  throw new Error("Missing required environment variable: PORT");
+const requiredEnv = [
+  "PORT",
+  "DATABASE_URL",
+  "JWT_ACCESS_SECRET",
+  "JWT_REFRESH_SECRET",
+  "TOPUP_WEBHOOK_SECRET",
+];
+for (const key of requiredEnv) {
+  if (!process.env[key]) {
+    throw new Error(`Missing required environment variable: ${key}`);
+  }
 }
+const PORT = process.env.PORT;
 
 process.on("uncaughtException", (err) => {
   console.error("Uncaught Exception. Shutting down...", err);
@@ -22,3 +32,15 @@ process.on("unhandledRejection", (reason) => {
     process.exit(1);
   });
 });
+
+async function gracefulShutdown(signal) {
+  console.log(`Received ${signal}. Closing server gracefully...`);
+  server.close(async () => {
+    await prisma.$disconnect();
+    console.log("Database disconnected. Bye!");
+    process.exit(0);
+  });
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
