@@ -12,6 +12,8 @@ import characterRoutes from "./routes/characterRoutes.js";
 import gachaRoutes from "./routes/gachaRoutes.js";
 import inventoryRoutes from "./routes/inventoryRoutes.js";
 import marketRoutes from "./routes/marketRoutes.js";
+import seasonRoutes from "./routes/seasonRoutes.js";
+import matchRoutes from "./routes/matchRoutes.js";
 
 const app = express();
 
@@ -34,6 +36,8 @@ app.use("/api/characters", characterRoutes);
 app.use("/api/gacha", gachaRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/market", marketRoutes);
+app.use("/api/seasons", seasonRoutes);
+app.use("/api/matches", matchRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {

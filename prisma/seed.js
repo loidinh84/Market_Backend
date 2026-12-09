@@ -6,24 +6,84 @@ const BANNER_ID = 1;
 // Tổng weight = 1000 (= 100.0%) để dễ tính nhẩm & cân bằng tỉ lệ
 const GACHA_REWARDS = [
   // Common (55%)
-  { rarity: "Common", reward_type: "coins", reward_ref: null, amount: 150, weight: 300 },
-  { rarity: "Common", reward_type: "item", reward_ref: "item_tra_da", amount: 2, weight: 250 },
+  {
+    rarity: "Common",
+    reward_type: "coins",
+    reward_ref: null,
+    amount: 150,
+    weight: 300,
+  },
+  {
+    rarity: "Common",
+    reward_type: "item",
+    reward_ref: "item_tra_da",
+    amount: 2,
+    weight: 250,
+  },
 
   // Uncommon (25%)
-  { rarity: "Uncommon", reward_type: "coins", reward_ref: null, amount: 400, weight: 130 },
-  { rarity: "Uncommon", reward_type: "item", reward_ref: "item_bua_x2", amount: 2, weight: 120 },
+  {
+    rarity: "Uncommon",
+    reward_type: "coins",
+    reward_ref: null,
+    amount: 400,
+    weight: 130,
+  },
+  {
+    rarity: "Uncommon",
+    reward_type: "item",
+    reward_ref: "item_bua_x2",
+    amount: 2,
+    weight: 120,
+  },
 
   // Rare (12%)
-  { rarity: "Rare", reward_type: "rau", reward_ref: null, amount: 15, weight: 70 },
-  { rarity: "Rare", reward_type: "item", reward_ref: "gift_loc_cho", amount: 1, weight: 50 },
+  {
+    rarity: "Rare",
+    reward_type: "rau",
+    reward_ref: null,
+    amount: 15,
+    weight: 70,
+  },
+  {
+    rarity: "Rare",
+    reward_type: "item",
+    reward_ref: "gift_loc_cho",
+    amount: 1,
+    weight: 50,
+  },
 
   // Epic (6%)
-  { rarity: "Epic", reward_type: "skin", reward_ref: "hat_pink", amount: 1, weight: 35 },
-  { rarity: "Epic", reward_type: "item", reward_ref: "item_the_doi_ten", amount: 1, weight: 25 },
+  {
+    rarity: "Epic",
+    reward_type: "skin",
+    reward_ref: "hat_pink",
+    amount: 1,
+    weight: 35,
+  },
+  {
+    rarity: "Epic",
+    reward_type: "item",
+    reward_ref: "item_the_doi_ten",
+    amount: 1,
+    weight: 25,
+  },
 
   // Legendary (2% — và đảm bảo 100% khi chạm Pity 50!)
-  { rarity: "Legendary", reward_type: "character", reward_ref: "3", amount: 1, weight: 10 },
-  { rarity: "Legendary", reward_type: "skin", reward_ref: "skin_night_violet", amount: 1, weight: 10 },
+  {
+    rarity: "Legendary",
+    reward_type: "character",
+    reward_ref: "3",
+    amount: 1,
+    weight: 10,
+  },
+  {
+    rarity: "Legendary",
+    reward_type: "skin",
+    reward_ref: "skin_night_violet",
+    amount: 1,
+    weight: 10,
+  },
 ];
 
 const GACHA_MILESTONES = [
@@ -105,7 +165,23 @@ async function main() {
     });
   }
 
-  console.log("Seed completed: app_config + Gacha banner #1 (10 rewards, 5 milestones)");
+  console.log(
+    "Seed completed: app_config + Gacha banner #1 (10 rewards, 5 milestones)",
+  );
+  await prisma.seasons.upsert({
+    where: { id: 1 },
+    update: {
+      name: "Mùa 1: Chợ Tết Bùng Nổ",
+      starts_at: new Date("2026-01-01T00:00:00.000Z"),
+      ends_at: new Date("2027-12-31T23:59:59.000Z"),
+    },
+    create: {
+      id: 1,
+      name: "Mùa 1: Chợ Tết Bùng Nổ",
+      starts_at: new Date("2026-01-01T00:00:00.000Z"),
+      ends_at: new Date("2027-12-31T23:59:59.000Z"),
+    },
+  });
 }
 
 main()
