@@ -1,4 +1,3 @@
-
 import prisma from "../config/db.js";
 
 export function findUserByUsername(username) {
@@ -152,5 +151,48 @@ export function revokeRefreshTokenHash(tokenHash) {
     data: {
       revoked_at: new Date(),
     },
+  });
+}
+
+export function anonymizeAndDeleteAccountInTx(userId) {
+  const now = new Date();
+  const anonymizedUsername = `del_${userId.replace(/-/g, "").slice(0, 12)}`;
+
+  return prisma.$transaction(async (tx) => {
+    await tx.refresh_tokens.updateMany({
+      where: { user_id: userId, revoked_at: null },
+      data: { revoked_at: now },
+    });
+
+    await tx.market_listings.updateMany({
+      where: { seller_id: userId, status: "open" },
+      data: { status: "cancelled" },
+    });
+
+    await tx.friendships.deleteMany({
+      where: {
+        OR: [{ player_low: userId }, { player_high: userId }],
+      },
+    });
+
+    await tx.players.update({
+      where: { id: userId },
+      data: {
+        display_name: "Người chơi đã xóa",
+        avatar_style_index: 0,
+        updated_at: now,
+      },
+    });
+
+    await tx.users.update({
+      where: { id: userId },
+      data: {
+        username: anonymizedUsername,
+        password_hash: "DELETED",
+        email: null,
+        google_sub: null,
+        status: "banned",
+      },
+    });
   });
 }

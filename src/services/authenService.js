@@ -8,7 +8,6 @@ import {
 } from "../utils/token.js";
 import * as authRepo from "../repositories/authRepository.js";
 import { verifyRefreshToken } from "../utils/token.js";
-import { access } from "fs";
 
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -179,7 +178,7 @@ export async function refresh({ refreshToken, deviceInfo }) {
   return {
     accessToken: newAccessToken,
     refreshToken: newRefreshToken,
-    user: { id: user.id, username: user.name },
+    user: { id: user.id, username: user.username },
     player: formatPlayer(user.players),
   };
 }
@@ -187,4 +186,23 @@ export async function refresh({ refreshToken, deviceInfo }) {
 export async function logout(refreshToken) {
   const tokenHash = hashToken(refreshToken);
   await authRepo.revokeRefreshTokenHash(tokenHash);
+}
+
+export async function deleteAccount({ userId, password }) {
+  const user = await authRepo.findUserById(userId);
+  if (!user || user.status !== "active") {
+    throw new AppError("Tài khoản không tồn tại hoặc đã bị xóa!", 404);
+  }
+
+  if (!user.password_hash) {
+    throw new AppError("Không thể xác thực mật khẩu tài khoản này!", 400);
+  }
+
+  const isValid = await bcrypt.compare(password, user.password_hash);
+  if (!isValid) {
+    throw new AppError("Mật khẩu xác nhận không chính xác!", 401);
+  }
+
+  await authRepo.anonymizeAndDeleteAccountInTx(userId);
+  return { deleted: true };
 }

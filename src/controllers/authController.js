@@ -1,4 +1,4 @@
-import { success, z } from "zod";
+import { z } from "zod";
 import * as authService from "../services/authenService.js";
 
 const registerSchema = z.object({
@@ -62,4 +62,23 @@ export async function logout(req, res) {
   await authService.logout(refreshToken);
 
   res.status(200).json({ success: true, message: "Đăng xuất thành công!" });
+}
+
+const deleteAccountSchema = z.object({
+  password: z
+    .string()
+    .min(1, "Vui lòng nhập mật khẩu để xác nhận xóa tài khoản!"),
+});
+
+export async function deleteAccount(req, res) {
+  const { password } = deleteAccountSchema.parse(req.body);
+  const data = await authService.deleteAccount({
+    userId: req.user.id,
+    password,
+  });
+  res.status(200).json({
+    success: true,
+    message: "Tài khoản và dữ liệu cá nhân đã được xóa!",
+    data,
+  });
 }

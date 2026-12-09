@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import prisma from "./config/db.js";
+import { apiLimiter } from "./middlewares/rateLimitMiddleware.js";
 import errorHandler from "./middlewares/errorHandler.js";
 import authRoutes from "./routes/authRoutes.js";
 import systemRoutes from "./routes/systemRoutes.js";
@@ -18,16 +19,19 @@ import friendRoutes from "./routes/friendRoutes.js";
 
 const app = express();
 
+app.set("trust proxy", 1);
 app.use(cors());
 app.use(helmet());
 app.use(
   express.json({
+    limit: "100kb",
     verify: (req, _res, buf) => {
-      req.rawBody = buf.toString("utf8");
+      req.rawBody = buf.toString("utf-8");
     },
   }),
 );
 
+app.use("/api/", apiLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/system", systemRoutes);
 app.use("/api/player", playerRoutes);
