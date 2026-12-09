@@ -8,5 +8,6 @@ router.use(requireAuth);
 router.post("/buy-character", shopController.buyCharacter);
 router.post("/buy-skin", shopController.buySkin);
 router.get("/transactions", shopController.getTransactions);
+router.post("/buy-item", shopController.buyItem);
 
 export default router;

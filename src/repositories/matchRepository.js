@@ -127,6 +127,14 @@ export function finishMatchInTx({
 
       const match = participant.matches;
       const endedAt = new Date();
+      const MIN_REWARD_DURATION_MS = 15 * 1000;
+      const durationMs = endedAt.getTime() - match.started_at.getTime();
+      if (result !== "left" && durationMs < MIN_REWARD_DURATION_MS) {
+        throw new AppError(
+          "Trận đấu diễn ra quá ngắn để ghi nhận kết quả!",
+          400,
+        );
+      }
       const winnerTeam =
         result === "win"
           ? participant.team
