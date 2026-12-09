@@ -9,6 +9,7 @@ import {
 } from "./wsServer.js";
 
 const PREP_TIMEOUT_MS = 35 * 1000;
+const LOAD_TIMEOUT_MS = 12 * 1000;
 const DISCONNECT_GRACE_MS = 15 * 1000;
 const FINISH_CONFIRM_MS = 3 * 1000;
 const MAX_ACTIONS_PER_SECOND = 12;
@@ -36,6 +37,7 @@ function broadcastToRoom(room, type, payload, excludePlayerId = null) {
 
 function cleanupBattleRoom(room) {
   if (!room) return;
+  if (room.loadTimer) clearTimeout(room.loadTimer);
   if (room.prepTimer) clearTimeout(room.prepTimer);
   if (room.finishTimer) clearTimeout(room.finishTimer);
   for (const timer of room.disconnectTimers.values()) {
@@ -68,6 +70,19 @@ function isRateLimited(room, playerId) {
   bucket.count += 1;
   room.actionRateMap.set(playerId, bucket);
   return bucket.count > MAX_ACTIONS_PER_SECOND;
+}
+
+function emitBattleGo(room) {
+  if (!room || room.goSent || room.settling) return;
+  room.goSent = true;
+  if (room.loadTimer) {
+    clearTimeout(room.loadTimer);
+    room.loadTimer = null;
+  }
+  broadcastToRoom(room, "battle_go", {
+    roomId: room.roomId,
+    serverGoTime: Date.now(),
+  });
 }
 
 async function startBattlePhase(roomId) {
@@ -120,6 +135,10 @@ async function startBattlePhase(roomId) {
       players: serializedPlayers,
     });
   }
+
+  room.loadTimer = setTimeout(() => {
+    emitBattleGo(room);
+  }, LOAD_TIMEOUT_MS);
 }
 
 async function settleBattleRoom(
@@ -187,6 +206,9 @@ export async function createBattleRoom({
     });
 
     const room = {
+      loadedPlayerIds: new Set(),
+      goSent: false,
+      loadTimer: null,
       roomId: match.id,
       matchId: match.id,
       playType: match.play_type,
@@ -285,6 +307,7 @@ async function handleMessage(ws, type, payload) {
       const member = room.players.find((m) => m.player.id === player.id);
       if (!member || room.readyPlayerIds.has(player.id)) return true;
 
+      room.readyPlayerIds.add(player.id);
       try {
         member.loadout = await matchRepo.savePvpLoadoutInTx({
           matchId: room.matchId,
@@ -310,6 +333,20 @@ async function handleMessage(ws, type, payload) {
 
       if (room.readyPlayerIds.size >= room.players.length) {
         await startBattlePhase(room.roomId);
+      }
+      return true;
+    }
+
+    case "battle_loaded": {
+      if (!room || room.phase !== "playing" || room.settling) return true;
+      room.loadedPlayerIds.add(player.id);
+      broadcastToRoom(room, "battle_load_progress", {
+        roomId: room.roomId,
+        loadedCount: room.loadedPlayerIds.size,
+        totalCount: room.players.length,
+      });
+      if (room.loadedPlayerIds.size >= room.players.length) {
+        emitBattleGo(room);
       }
       return true;
     }

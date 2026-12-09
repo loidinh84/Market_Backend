@@ -206,3 +206,23 @@ export async function deleteAccount({ userId, password }) {
   await authRepo.anonymizeAndDeleteAccountInTx(userId);
   return { deleted: true };
 }
+
+export async function deleteAccountByCredentials({ username, password }) {
+  const cleanUsername = typeof username === "string" ? username.trim() : "";
+  if (!cleanUsername || typeof password !== "string" || !password) {
+    throw new AppError("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu!", 400);
+  }
+
+  const user = await authRepo.findUserByUsername(cleanUsername);
+  if (!user || user.status !== "active" || !user.password_hash) {
+    throw new AppError("Sai tên đăng nhập hoặc tài khoản đã bị xóa!", 401);
+  }
+
+  const isValid = await bcrypt.compare(password, user.password_hash);
+  if (!isValid) {
+    throw new AppError("Mật khẩu xác nhận không chính xác!", 401);
+  }
+
+  await authRepo.anonymizeAndDeleteAccountInTx(user.id);
+  return { deleted: true };
+}
