@@ -1,0 +1,206 @@
+import { AppError } from "../utils/appError.js";
+import * as matchRepo from "../repositories/matchRepository.js";
+
+const RANK_REQUIRED_LEVEL = 10;
+
+const MATCH_REWARD_TABLE = {
+  Bot: {
+    win: { coins: 80, exp: 90, rp: 0 },
+    draw: { coins: 40, exp: 50, rp: 0 },
+    lose: { coins: 25, exp: 35, rp: 0 },
+    left: { coins: 0, exp: 0, rp: 0 },
+  },
+  Normal: {
+    win: { coins: 150, exp: 160, rp: 0 },
+    draw: { coins: 75, exp: 80, rp: 0 },
+    lose: { coins: 50, exp: 60, rp: 0 },
+    left: { coins: 0, exp: 0, rp: 0 },
+  },
+  Ranked: {
+    win: { coins: 220, exp: 220, rp: 35 },
+    draw: { coins: 100, exp: 100, rp: 5 },
+    lose: { coins: 60, exp: 80, rp: -20 },
+    left: { coins: 0, exp: 0, rp: -35 },
+  },
+  Custom: {
+    win: { coins: 0, exp: 0, rp: 0 },
+    draw: { coins: 0, exp: 0, rp: 0 },
+    lose: { coins: 0, exp: 0, rp: 0 },
+    left: { coins: 0, exp: 0, rp: 0 },
+  },
+};
+
+function applyExpProgress(currentLevel, currentExp, expGain) {
+  let level = currentLevel;
+  let exp = currentExp + Math.max(0, expGain);
+
+  while (exp >= 500 + level * 125) {
+    exp -= 500 + level * 125;
+    level += 1;
+  }
+
+  return {
+    nextLevel: level,
+    nextExp: exp,
+    expToNextLevel: 500 + level * 125,
+  };
+}
+
+function resolveRankTier(rankPoints, rankTiers) {
+  let tier = 0;
+  for (const t of rankTiers) {
+    if (rankPoints >= t.min_rp) {
+      tier = t.tier;
+    }
+  }
+  return tier;
+}
+
+function computeMatchOutcome({ playType, result, player, rankTiers }) {
+  const modeRewards = MATCH_REWARD_TABLE[playType] ?? MATCH_REWARD_TABLE.Normal;
+  const reward = modeRewards[result] ?? { coins: 0, exp: 0, rp: 0 };
+
+  const { nextLevel, nextExp, expToNextLevel } = applyExpProgress(
+    player.level,
+    player.exp,
+    reward.exp,
+  );
+
+  const nextRankPoints = Math.max(0, player.rank_points + reward.rp);
+  const nextRankTier =
+    playType === "Ranked"
+      ? resolveRankTier(nextRankPoints, rankTiers)
+      : player.rank_tier;
+  const nextHighestRankTier = Math.max(player.highest_rank_tier, nextRankTier);
+
+  return {
+    coinsDelta: reward.coins,
+    rauDelta: 0,
+    expDelta: reward.exp,
+    rpDelta: reward.rp,
+    nextLevel,
+    nextExp,
+    expToNextLevel,
+    nextRankPoints,
+    nextRankTier,
+    nextHighestRankTier,
+  };
+}
+
+export async function startMatch({
+  playerId,
+  playType,
+  teamMode,
+  mapId,
+  botDifficulty = "Easy",
+  customConfig = null,
+  characterIds,
+  itemIds = [],
+}) {
+  const uniqueCharIds = [...new Set(characterIds)];
+  const uniqueItemIds = [...new Set(itemIds)];
+
+  const [player, map, ownedChars, validItems, activeSeason] =
+    await matchRepo.findMatchStartPrerequisites({
+      playerId,
+      mapId,
+      characterIds: uniqueCharIds,
+      itemIds: uniqueItemIds,
+    });
+
+  if (!player) {
+    throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
+  }
+
+  if (!map || map.is_coming_soon) {
+    throw new AppError("Bản đồ không tồn tại hoặc sắp ra mắt!", 400);
+  }
+
+  if (playType === "Ranked") {
+    if (player.level < RANK_REQUIRED_LEVEL) {
+      throw new AppError("Chế độ Xếp hạng yêu cầu đạt cấp 10!", 403);
+    }
+    if (!map.allow_in_ranked) {
+      throw new AppError("Bản đồ này chưa mở cho chế độ Xếp hạng!", 400);
+    }
+  }
+
+  if (ownedChars.length !== uniqueCharIds.length) {
+    throw new AppError("Đội hình có nhân vật bạn chưa sở hữu!", 403);
+  }
+
+  if (validItems.length !== uniqueItemIds.length) {
+    throw new AppError("Có vật phẩm không dùng được trong trận đấu!", 400);
+  }
+
+  const match = await matchRepo.startMatchInTx({
+    playerId,
+    playType,
+    teamMode,
+    mapId,
+    botDifficulty,
+    customConfig,
+    seasonId: activeSeason?.id ?? null,
+    characterIds: uniqueCharIds,
+    itemIds: uniqueItemIds,
+  });
+
+  return {
+    matchId: match.id,
+    playType: match.play_type,
+    teamMode: match.team_mode,
+    mapId: match.map_id,
+    botDifficulty: match.bot_difficulty,
+    seasonId: match.season_id,
+    startedAt: match.started_at,
+    loadout: {
+      characterIds: uniqueCharIds,
+      itemIds: uniqueItemIds,
+    },
+  };
+}
+
+export async function finishMatch({ matchId, playerId, result }) {
+  return matchRepo.finishMatchInTx({
+    matchId,
+    playerId,
+    result,
+    computeOutcomeFn: computeMatchOutcome,
+  });
+}
+
+export async function getMatchHistory({ playerId, page = 1, limit = 20 }) {
+  const { items, total } = await matchRepo.findPlayerMatchHistory({
+    playerId,
+    page,
+    limit,
+  });
+
+  const totalPages = Math.ceil(total / limit);
+
+  return {
+    items: items.map((row) => ({
+      matchId: row.match_id,
+      playType: row.matches.play_type,
+      teamMode: row.matches.team_mode,
+      mapId: row.matches.map_id,
+      mapName: row.matches.maps?.name ?? row.matches.map_id,
+      team: row.team,
+      result: row.result ?? "in_progress",
+      coinsDelta: row.coins_delta,
+      rauDelta: row.rau_delta,
+      expDelta: row.exp_delta,
+      rpDelta: row.rp_delta,
+      loadout: row.loadout,
+      startedAt: row.matches.started_at,
+      endedAt: row.matches.ended_at,
+    })),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasMore: page < totalPages,
+    },
+  };
+}
