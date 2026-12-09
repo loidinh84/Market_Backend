@@ -1,13 +1,19 @@
 import "dotenv/config";
 import prisma from "./config/db.js";
 import app from "./app.js";
+import { initWebSocketServer } from "./realtime/wsServer.js";
+import { initMatchmaking } from "./realtime/matchmakingManager.js";
+import {
+  initBattleRooms,
+  createBattleRoom,
+  isPlayerInBattle,
+} from "./realtime/battleRoomManager.js";
 
 const requiredEnv = [
   "PORT",
   "DATABASE_URL",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
-  "TOPUP_WEBHOOK_SECRET",
 ];
 for (const key of requiredEnv) {
   if (!process.env[key]) {
@@ -25,6 +31,13 @@ const server = app.listen(PORT, () => {
   console.log(`Server is running at http://localhost:${PORT}`);
 });
 
+const closeWsServer = initWebSocketServer(server);
+initBattleRooms();
+initMatchmaking({
+  onMatchReady: createBattleRoom,
+  isPlayerInBattle,
+});
+
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
   console.error("Unhandled Rejection. Shutting down...", err);
@@ -35,6 +48,7 @@ process.on("unhandledRejection", (reason) => {
 
 async function gracefulShutdown(signal) {
   console.log(`Received ${signal}. Closing server gracefully...`);
+  closeWsServer();
   server.close(async () => {
     await prisma.$disconnect();
     console.log("Database disconnected. Bye!");
