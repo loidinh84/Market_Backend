@@ -56,7 +56,7 @@ function resolveRankTier(rankPoints, rankTiers) {
   return tier;
 }
 
-function computeMatchOutcome({ playType, result, player, rankTiers }) {
+export function computeMatchOutcome({ playType, result, player, rankTiers }) {
   const modeRewards = MATCH_REWARD_TABLE[playType] ?? MATCH_REWARD_TABLE.Normal;
   const reward = modeRewards[result] ?? { coins: 0, exp: 0, rp: 0 };
 

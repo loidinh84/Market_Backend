@@ -94,6 +94,19 @@ const GACHA_MILESTONES = [
   { pulls_required: 30, reward: { gachaTickets: 5, rau: 50 } },
 ];
 
+const SHOP_ITEM_PRICES = {
+  item_tra_da: { coins: 150 },
+  item_gio_hang: { coins: 250 },
+  item_nuoc_mia: { coins: 200 },
+  item_bua_x2: { rau: 80 },
+  item_hat_giong: { coins: 400 },
+  item_giap_noi: { rau: 120 },
+  item_boost_ccd: { coins: 180 },
+  item_boost_cct: { coins: 200 },
+  item_boost_spawn: { coins: 220 },
+  item_the_doi_ten: { coins: 500 },
+};
+
 async function main() {
   // 1. Nạp cấu hình nâng cấp nhân vật vào bảng app_config (Remote Config)
   await prisma.app_config.upsert({
@@ -117,31 +130,39 @@ async function main() {
   });
 
   // 2. Upsert Banner Gacha #1
-  await prisma.gacha_banners.upsert({
-    where: { id: BANNER_ID },
-    update: {
-      name: "Vòng Quay Chợ Phiên",
-      pity_max: 50,
-      milestone_target: 30,
-      is_active: true,
-    },
-    create: {
-      id: BANNER_ID,
-      name: "Vòng Quay Chợ Phiên",
-      pity_max: 50,
-      milestone_target: 30,
-      is_active: true,
-    },
+  let banner = await prisma.gacha_banners.findFirst({
+    orderBy: { id: "asc" },
   });
+  if (banner) {
+    banner = await prisma.gacha_banners.update({
+      where: { id: banner.id },
+      data: {
+        name: "Vòng Quay Chợ Phiên",
+        pity_max: 50,
+        milestone_target: 30,
+        is_active: true,
+      },
+    });
+  } else {
+    banner = await prisma.gacha_banners.create({
+      data: {
+        name: "Vòng Quay Chợ Phiên",
+        pity_max: 50,
+        milestone_target: 30,
+        is_active: true,
+      },
+    });
+  }
+  const bannerId = banner.id;
 
-  // 3. Chỉ chèn gacha_rewards nếu banner này chưa có phần thưởng (tránh nhân bản & giữ khóa ngoại gacha_history)
+  // 3. Chỉ chèn gacha_rewards nếu banner này chưa có phần thưởng
   const existingRewards = await prisma.gacha_rewards.count({
-    where: { banner_id: BANNER_ID },
+    where: { banner_id: bannerId },
   });
   if (existingRewards === 0) {
     await prisma.gacha_rewards.createMany({
       data: GACHA_REWARDS.map((r) => ({
-        banner_id: BANNER_ID,
+        banner_id: bannerId,
         ...r,
       })),
     });
@@ -152,37 +173,52 @@ async function main() {
     await prisma.gacha_milestones.upsert({
       where: {
         banner_id_pulls_required: {
-          banner_id: BANNER_ID,
+          banner_id: bannerId,
           pulls_required: m.pulls_required,
         },
       },
       update: { reward: m.reward },
       create: {
-        banner_id: BANNER_ID,
+        banner_id: bannerId,
         pulls_required: m.pulls_required,
         reward: m.reward,
       },
     });
   }
 
-  console.log(
-    "Seed completed: app_config + Gacha banner #1 (10 rewards, 5 milestones)",
-  );
-  await prisma.seasons.upsert({
-    where: { id: 1 },
+  // 5. Tìm hoặc tạo Mùa giải #1
+  const existingSeason = await prisma.seasons.findFirst({
+    orderBy: { id: "asc" },
+  });
+  const seasonData = {
+    name: "Mùa 1: Chợ Tết Bùng Nổ",
+    starts_at: new Date("2026-01-01T00:00:00.000Z"),
+    ends_at: new Date("2027-12-31T23:59:59.000Z"),
+  };
+  if (existingSeason) {
+    await prisma.seasons.update({
+      where: { id: existingSeason.id },
+      data: seasonData,
+    });
+  } else {
+    await prisma.seasons.create({ data: seasonData });
+  }
+
+  // 6. Nạp bảng giá vật phẩm tiêu hao vào app_config
+  await prisma.app_config.upsert({
+    where: { key: "shop_item_prices" },
     update: {
-      name: "Mùa 1: Chợ Tết Bùng Nổ",
-      starts_at: new Date("2026-01-01T00:00:00.000Z"),
-      ends_at: new Date("2027-12-31T23:59:59.000Z"),
+      value: SHOP_ITEM_PRICES,
+      updated_at: new Date(),
     },
     create: {
-      id: 1,
-      name: "Mùa 1: Chợ Tết Bùng Nổ",
-      starts_at: new Date("2026-01-01T00:00:00.000Z"),
-      ends_at: new Date("2027-12-31T23:59:59.000Z"),
+      key: "shop_item_prices",
+      value: SHOP_ITEM_PRICES,
     },
   });
 }
+
+
 
 main()
   .catch((err) => {

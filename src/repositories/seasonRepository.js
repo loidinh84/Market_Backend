@@ -15,9 +15,11 @@ export function findCurrentSeason() {
 
 export async function findLeaderboardPage({ playerId, page = 1, limit = 20 }) {
   const skip = (page - 1) * limit;
+  const activeWhere = { users: { status: "active" } };
 
   const [players, total, me] = await Promise.all([
     prisma.players.findMany({
+      where: activeWhere,
       orderBy: [{ rank_points: "desc" }, { id: "asc" }],
       skip,
       take: limit,
@@ -33,7 +35,7 @@ export async function findLeaderboardPage({ playerId, page = 1, limit = 20 }) {
         total_wins: true,
       },
     }),
-    prisma.players.count(),
+    prisma.players.count({ where: activeWhere }),
     prisma.players.findUnique({
       where: { id: playerId },
       select: {
@@ -52,6 +54,7 @@ export async function findLeaderboardPage({ playerId, page = 1, limit = 20 }) {
   if (me) {
     const aheadCount = await prisma.players.count({
       where: {
+        ...activeWhere,
         OR: [
           { rank_points: { gt: me.rank_points } },
           { rank_points: me.rank_points, id: { lt: me.id } },

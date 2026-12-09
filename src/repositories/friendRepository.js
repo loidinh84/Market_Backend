@@ -29,6 +29,7 @@ export function searchPlayersByQuery({ viewerId, query, limit = 20 }) {
   return prisma.players.findMany({
     where: {
       id: { not: viewerId },
+      users: { status: "active" },
       OR: [
         { player_code: query },
         { display_name: { contains: query, mode: "insensitive" } },
