@@ -109,7 +109,7 @@ export function buySkinInTx({
     });
 
     if (!spent) {
-      throw new AppError("Không đủ số dư để mua trang phục!", 400);
+      throw new AppError("Không đủ tài nguyên để mua trang phục!", 400);
     }
 
     const unlocked = await tx.player_skins.create({
@@ -122,6 +122,76 @@ export function buySkinInTx({
     return {
       skinId: unlocked.skin_id,
       acquiredAt: unlocked.acquired_at,
+      transactionId: spent.transactionId,
+      balance: {
+        coins: spent.coins,
+        rau: spent.rau,
+      },
+    };
+  });
+}
+
+export function findItemCatalogById(itemId) {
+  return prisma.items.findUnique({
+    where: { id: itemId },
+  });
+}
+
+export function findShopItemPricesConfig() {
+  return prisma.app_config.findUnique({
+    where: { key: "shop_item_prices" },
+  });
+}
+
+export function buyItemInTx({
+  playerId,
+  itemId,
+  currency,
+  quantity,
+  totalCost,
+  idempotencyKey = null,
+}) {
+  return prisma.$transaction(async (tx) => {
+    const spent = await spendCurrencyInTx(tx, {
+      playerId,
+      currency,
+      amount: totalCost,
+      reason: "buy_item",
+      refType: "item",
+      refId: itemId,
+      idempotencyKey,
+    });
+
+    if (!spent) {
+      throw new AppError("Không đủ tài nguyên để mua vật phẩm!", 400);
+    }
+
+    const updatedInv = await tx.player_inventory.upsert({
+      where: {
+        player_id_item_id: {
+          player_id: playerId,
+          item_id: itemId,
+        },
+      },
+      update: {
+        quantity: { increment: quantity },
+        last_received_at: new Date(),
+      },
+      create: {
+        player_id: playerId,
+        item_id: itemId,
+        quantity,
+        last_received_at: new Date(),
+      },
+      select: { quantity: true },
+    });
+
+    return {
+      itemId,
+      quantityAdded: quantity,
+      newQuantity: updatedInv.quantity,
+      totalCost,
+      currency,
       transactionId: spent.transactionId,
       balance: {
         coins: spent.coins,

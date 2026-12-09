@@ -97,6 +97,49 @@ export async function buySkin({
   });
 }
 
+export async function buyItem({
+  playerId,
+  itemId,
+  currency,
+  quantity,
+  idempotencyKey = null,
+}) {
+  const existingTx = await checkIdempotency(playerId, idempotencyKey);
+  if (existingTx) {
+    return {
+      alreadyProcessed: true,
+      itemId: existingTx.ref_id,
+      transactionId: existingTx.id.toString(),
+      balanceAfter: Number(existingTx.balance_after),
+    };
+  }
+
+  const [item, priceConfig] = await Promise.all([
+    shopRepo.findItemCatalogById(itemId),
+    shopRepo.findShopItemPricesConfig(),
+  ]);
+
+  if (!item) {
+    throw new AppError("Không tìm thấy vật phẩm!", 404);
+  }
+
+  const unitPrice = priceConfig?.value?.[itemId]?.[currency];
+  if (!Number.isInteger(unitPrice) || unitPrice <= 0) {
+    throw new AppError("Vật phẩm không bán bằng tài nguyên này!", 400);
+  }
+
+  const totalCost = unitPrice * quantity;
+
+  return shopRepo.buyItemInTx({
+    playerId,
+    itemId,
+    currency,
+    quantity,
+    totalCost,
+    idempotencyKey,
+  });
+}
+
 export async function getTransactionHistory({
   playerId,
   currency = null,
@@ -110,7 +153,7 @@ export async function getTransactionHistory({
     limit,
   });
 
-  const totalPages = match.ceil(total / limit);
+  const totalPages = Math.ceil(total / limit);
 
   return {
     items: items.map((t) => ({

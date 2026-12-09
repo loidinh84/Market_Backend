@@ -11,6 +11,12 @@ const buySkinSchema = z.object({
   currency: z.enum(["coins", "rau"]),
 });
 
+const buyItemSchema = z.object({
+  itemId: z.string().trim().min(1, "Vui lòng chọn vật phẩm!"),
+  currency: z.enum(["coins", "rau"]),
+  quantity: z.number().int().min(1).max(99).default(1),
+});
+
 const transactionsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -43,6 +49,23 @@ export async function buySkin(req, res) {
     playerId: req.user.id,
     skinId,
     currency,
+    idempotencyKey,
+  });
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function buyItem(req, res) {
+  const { itemId, currency, quantity } = buyItemSchema.parse(req.body);
+  const rawKey = req.headers["idempotency-key"];
+  const idempotencyKey =
+    typeof rawKey === "string" && rawKey.trim() ? rawKey.trim() : null;
+
+  const data = await shopService.buyItem({
+    playerId: req.user.id,
+    itemId,
+    currency,
+    quantity,
     idempotencyKey,
   });
 
