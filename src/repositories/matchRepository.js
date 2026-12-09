@@ -302,3 +302,342 @@ export async function findPlayerMatchHistory({
 
   return { items, total };
 }
+
+export async function createPvpMatchInTx({
+  playType,
+  teamMode,
+  mapId,
+  customConfig = null,
+  players,
+}) {
+  const now = new Date();
+  const [map, activeSeason] = await Promise.all([
+    prisma.maps.findUnique({
+      where: { id: mapId },
+      select: { id: true, is_coming_soon: true },
+    }),
+    prisma.seasons.findFirst({
+      where: {
+        starts_at: { lte: now },
+        ends_at: { gte: now },
+      },
+      orderBy: { id: "desc" },
+      select: { id: true },
+    }),
+  ]);
+
+  const safeMapId = map && !map.is_coming_soon ? map.id : "map_cho_dau_moi";
+
+  return prisma.$transaction(async (tx) => {
+    const match = await tx.matches.create({
+      data: {
+        play_type: playType,
+        team_mode: teamMode,
+        map_id: safeMapId,
+        bot_difficulty: null,
+        custom_config: customConfig,
+        season_id: activeSeason?.id ?? null,
+      },
+    });
+
+    await tx.match_participants.createMany({
+      data: players.map((m) => ({
+        match_id: match.id,
+        player_id: m.player.id,
+        team: m.team,
+        is_spectator: false,
+        loadout: { characterIds: [], itemIds: [] },
+      })),
+    });
+
+    return match;
+  });
+}
+
+export function savePvpLoadoutInTx({
+  matchId,
+  playerId,
+  characterIds = [],
+  itemIds = [],
+  consumeItems = true,
+}) {
+  const reqCharIds = [
+    ...new Set(
+      (Array.isArray(characterIds) ? characterIds : [])
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id >= 0),
+    ),
+  ].slice(0, 5);
+
+  const reqItemIds = [
+    ...new Set(
+      (Array.isArray(itemIds) ? itemIds : [])
+        .filter((id) => typeof id === "string" && id.trim().length > 0)
+        .map((id) => id.trim()),
+    ),
+  ].slice(0, 3);
+
+  return prisma.$transaction(async (tx) => {
+    const [player, ownedChars, validBattleItems] = await Promise.all([
+      tx.players.findUnique({
+        where: { id: playerId },
+        select: { equipped_skin_id: true },
+      }),
+      tx.player_characters.findMany({
+        where: { player_id: playerId },
+        orderBy: { character_id: "asc" },
+        select: {
+          character_id: true,
+          damage_level: true,
+          health_level: true,
+          defense_level: true,
+        },
+      }),
+      reqItemIds.length > 0
+        ? tx.items.findMany({
+            where: { id: { in: reqItemIds }, kind: "battle" },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const ownedMap = new Map(ownedChars.map((c) => [c.character_id, c]));
+    let selectedChars = reqCharIds
+      .map((id) => ownedMap.get(id))
+      .filter(Boolean);
+
+    if (selectedChars.length === 0) {
+      selectedChars = ownedChars.slice(0, 5);
+    }
+
+    const validItemSet = new Set(validBattleItems.map((i) => i.id));
+    const finalItemIds = [];
+
+    for (const itemId of reqItemIds) {
+      if (!validItemSet.has(itemId)) continue;
+      if (consumeItems) {
+        const consumed = await tx.player_inventory.updateMany({
+          where: {
+            player_id: playerId,
+            item_id: itemId,
+            quantity: { gte: 1 },
+          },
+          data: { quantity: { decrement: 1 } },
+        });
+        if (consumed.count === 0) continue;
+      }
+      finalItemIds.push(itemId);
+    }
+
+    const finalCharIds = selectedChars.map((c) => c.character_id);
+
+    await tx.match_participants.update({
+      where: {
+        match_id_player_id: {
+          match_id: matchId,
+          player_id: playerId,
+        },
+      },
+      data: {
+        loadout: { characterIds: finalCharIds, itemIds: finalItemIds },
+      },
+    });
+
+    return {
+      characterIds: finalCharIds,
+      itemIds: finalItemIds,
+      equippedSkinId: player?.equipped_skin_id ?? null,
+      characters: selectedChars.map((c) => ({
+        characterId: c.character_id,
+        damageLevel: c.damage_level,
+        healthLevel: c.health_level,
+        defenseLevel: c.defense_level,
+      })),
+    };
+  });
+}
+
+export function settlePvpMatchInTx({
+  matchId,
+  winnerTeam = null,
+  leaverPlayerIds = [],
+  computeOutcomeFn,
+}) {
+  const leaverSet = new Set(leaverPlayerIds);
+
+  return prisma.$transaction(
+    async (tx) => {
+      const endedAt = new Date();
+      const closed = await tx.matches.updateMany({
+        where: {
+          id: matchId,
+          ended_at: null,
+        },
+        data: {
+          ended_at: endedAt,
+          winner_team: winnerTeam,
+        },
+      });
+
+      if (closed.count === 0) {
+        return null;
+      }
+
+      const [match, participants, rankTiers] = await Promise.all([
+        tx.matches.findUnique({ where: { id: matchId } }),
+        tx.match_participants.findMany({
+          where: { match_id: matchId },
+          include: {
+            players: {
+              select: {
+                id: true,
+                level: true,
+                exp: true,
+                coins: true,
+                rau: true,
+                rank_tier: true,
+                rank_points: true,
+                highest_rank_tier: true,
+                total_matches: true,
+                total_wins: true,
+              },
+            },
+          },
+        }),
+        tx.rank_tiers.findMany({
+          orderBy: { min_rp: "asc" },
+        }),
+      ]);
+
+      const MIN_REWARD_DURATION_MS = 15 * 1000;
+      const durationMs = endedAt.getTime() - match.started_at.getTime();
+      const grantRewards =
+        leaverSet.size > 0 || durationMs >= MIN_REWARD_DURATION_MS;
+      const isCountedMatch = match.play_type !== "Custom";
+
+      const resultsByPlayerId = {};
+
+      for (const p of participants) {
+        const player = p.players;
+        const result = leaverSet.has(p.player_id)
+          ? "left"
+          : winnerTeam === null
+            ? "draw"
+            : p.team === winnerTeam
+              ? "win"
+              : "lose";
+
+        const rawOutcome = computeOutcomeFn({
+          playType: match.play_type,
+          result,
+          player,
+          rankTiers,
+        });
+
+        const outcome = grantRewards
+          ? rawOutcome
+          : {
+              ...rawOutcome,
+              coinsDelta: 0,
+              rauDelta: 0,
+              expDelta: 0,
+              rpDelta: 0,
+              nextLevel: player.level,
+              nextExp: player.exp,
+              nextRankPoints: player.rank_points,
+              nextRankTier: player.rank_tier,
+              nextHighestRankTier: player.highest_rank_tier,
+            };
+
+        await tx.match_participants.update({
+          where: {
+            match_id_player_id: {
+              match_id: matchId,
+              player_id: p.player_id,
+            },
+          },
+          data: {
+            result,
+            coins_delta: outcome.coinsDelta,
+            rau_delta: outcome.rauDelta,
+            exp_delta: outcome.expDelta,
+            rp_delta: outcome.rpDelta,
+          },
+        });
+
+        await tx.players.update({
+          where: { id: p.player_id },
+          data: {
+            level: outcome.nextLevel,
+            exp: outcome.nextExp,
+            rank_points: outcome.nextRankPoints,
+            rank_tier: outcome.nextRankTier,
+            highest_rank_tier: outcome.nextHighestRankTier,
+            total_matches: isCountedMatch
+              ? { increment: 1 }
+              : player.total_matches,
+            total_wins:
+              isCountedMatch && result === "win"
+                ? { increment: 1 }
+                : player.total_wins,
+            updated_at: endedAt,
+          },
+        });
+
+        let latestCoins = Number(player.coins);
+        let latestRau = Number(player.rau);
+
+        if (outcome.coinsDelta > 0) {
+          const resCoins = await addCurrencyInTx(tx, {
+            playerId: p.player_id,
+            currency: "coins",
+            amount: outcome.coinsDelta,
+            reason: "match_reward",
+            refType: "match",
+            refId: matchId,
+            idempotencyKey: `match_reward:${matchId}:${p.player_id}:coins`,
+          });
+          latestCoins = resCoins.coins;
+          latestRau = resCoins.rau;
+        }
+
+        resultsByPlayerId[p.player_id] = {
+          matchId,
+          playType: match.play_type,
+          team: p.team,
+          winnerTeam,
+          result,
+          endedAt,
+          rewards: {
+            coinsDelta: outcome.coinsDelta,
+            rauDelta: outcome.rauDelta,
+            expDelta: outcome.expDelta,
+            rpDelta: outcome.rpDelta,
+          },
+          progression: {
+            level: outcome.nextLevel,
+            leveledUp: outcome.nextLevel > player.level,
+            exp: outcome.nextExp,
+            expToNextLevel: outcome.expToNextLevel,
+            rankTier: outcome.nextRankTier,
+            rankPoints: outcome.nextRankPoints,
+            highestRankTier: outcome.nextHighestRankTier,
+          },
+          balance: {
+            coins: latestCoins,
+            rau: latestRau,
+          },
+        };
+      }
+
+      return {
+        matchId,
+        playType: match.play_type,
+        winnerTeam,
+        endedAt,
+        resultsByPlayerId,
+      };
+    },
+    { timeout: 15000 },
+  );
+}

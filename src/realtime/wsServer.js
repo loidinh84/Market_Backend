@@ -1,0 +1,218 @@
+import { WebSocketServer, WebSocket } from "ws";
+import prisma from "../config/db.js";
+import { verifyAccessToken } from "../utils/token.js";
+
+const onlinePlayers = new Map();
+const messageHandlers = [];
+const disconnectHandlers = [];
+
+const HEARTBEAT_INTERVAL_MS = 30 * 1000;
+
+export function sendToSocket(ws, type, payload = {}) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  ws.send(
+    JSON.stringify({
+      type,
+      payload,
+      ts: Date.now(),
+    }),
+  );
+  return true;
+}
+
+export function sendToPlayer(playerId, type, payload = {}) {
+  const ws = onlinePlayers.get(playerId);
+  return sendToSocket(ws, type, payload);
+}
+
+export function isPlayerOnline(playerId) {
+  const ws = onlinePlayers.get(playerId);
+  return Boolean(ws && ws.readyState === WebSocket.OPEN);
+}
+
+export function getOnlineCount() {
+  return onlinePlayers.size;
+}
+
+export function getPlayerSocket(playerId) {
+  return onlinePlayers.get(playerId) ?? null;
+}
+
+export function registerMessageHandler(handler) {
+  messageHandlers.push(handler);
+}
+
+export function registerDisconnectHandler(handler) {
+  disconnectHandlers.push(handler);
+}
+
+function extractTokenFromRequest(req) {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    return authHeader.slice(7).trim();
+  }
+
+  try {
+    const url = new URL(req.url, "http://localhost");
+    const token = url.searchParams.get("token");
+    return token ? token.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function initWebSocketServer(httpServer) {
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: "/ws",
+    maxPayload: 32 * 1024,
+  });
+
+  wss.on("connection", async (ws, req) => {
+    const token = extractTokenFromRequest(req);
+    if (!token) {
+      ws.close(4001, "Thiếu token xác thực!");
+      return;
+    }
+
+    let userId;
+    try {
+      const payload = verifyAccessToken(token);
+      userId = payload.sub;
+    } catch {
+      ws.close(4001, "Token không hợp lệ hoặc đã hết hạn!");
+      return;
+    }
+
+    let user;
+    try {
+      user = await prisma.users.findUnique({
+        where: { id: userId },
+        include: { players: true },
+      });
+    } catch (err) {
+      console.error("[WS] Lỗi đọc user khi kết nối:", err);
+      ws.close(1011, "Lỗi máy chủ!");
+      return;
+    }
+
+    if (!user || user.status !== "active" || !user.players) {
+      ws.close(4003, "Tài khoản không hợp lệ hoặc đã bị khóa!");
+      return;
+    }
+
+    const prevSocket = onlinePlayers.get(user.id);
+    if (prevSocket && prevSocket !== ws) {
+      sendToSocket(prevSocket, "kicked", {
+        reason: "Tài khoản của bạn đang đăng nhập ở một nơi khác!",
+      });
+      prevSocket.close(4002, "Replaced by newer connection");
+    }
+
+    ws.isAlive = true;
+    ws.player = {
+      id: user.players.id,
+      playerCode: user.players.player_code,
+      displayName: user.players.display_name,
+      avatarStyleIndex: user.players.avatar_style_index,
+      level: user.players.level,
+      rankTier: user.players.rank_tier,
+      rankPoints: user.players.rank_points,
+    };
+
+    onlinePlayers.set(user.id, ws);
+    console.log(
+      `[WS] Connected: ${ws.player.displayName} (${ws.player.playerCode}) | Online: ${onlinePlayers.size}`,
+    );
+
+    sendToSocket(ws, "connected", {
+      player: ws.player,
+      onlineCount: onlinePlayers.size,
+    });
+
+    ws.on("pong", () => {
+      ws.isAlive = true;
+    });
+
+    ws.on("message", async (rawData) => {
+      ws.isAlive = true;
+
+      let msg;
+      try {
+        msg = JSON.parse(rawData.toString("utf-8"));
+      } catch {
+        sendToSocket(ws, "error", { message: "Gói tin JSON không hợp lệ!" });
+        return;
+      }
+
+      if (!msg || typeof msg.type !== "string") {
+        sendToSocket(ws, "error", { message: "Thiếu trường 'type'!" });
+        return;
+      }
+
+      if (msg.type === "ping") {
+        sendToSocket(ws, "pong", { serverTime: Date.now() });
+        return;
+      }
+
+      const payload =
+        msg.payload && typeof msg.payload === "object" ? msg.payload : {};
+
+      for (const handler of messageHandlers) {
+        try {
+          const handled = await handler(ws, msg.type, payload);
+          if (handled) return;
+        } catch (err) {
+          console.error(`[WS] Lỗi xử lý sự kiện '${msg.type}':`, err);
+          sendToSocket(ws, "error", {
+            message: err.message || "Lỗi xử lý máy chủ!",
+          });
+          return;
+        }
+      }
+
+      sendToSocket(ws, "error", {
+        message: `Sự kiện '${msg.type}' không được hỗ trợ!`,
+      });
+    });
+
+    ws.on("close", () => {
+      if (onlinePlayers.get(user.id) === ws) {
+        onlinePlayers.delete(user.id);
+        console.log(
+          `[WS] Disconnected: ${ws.player.displayName} | Online: ${onlinePlayers.size}`,
+        );
+        for (const handler of disconnectHandlers) {
+          try {
+            handler(ws.player.id, ws);
+          } catch (err) {
+            console.error("[WS] Lỗi disconnect handler:", err);
+          }
+        }
+      }
+    });
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.isAlive === false) {
+        ws.terminate();
+        continue;
+      }
+      ws.isAlive = false;
+      ws.ping();
+    }
+  }, HEARTBEAT_INTERVAL_MS);
+
+  wss.on("close", () => {
+    clearInterval(heartbeat);
+  });
+
+  return function closeWsServer() {
+    clearInterval(heartbeat);
+    for (const ws of wss.clients) {
+      ws.close(1001, "Server shutting down");
+    }
+    wss.close();
+  };
+}
