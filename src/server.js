@@ -1,4 +1,5 @@
 import "dotenv/config";
+import prisma from "./config/db.js";
 import app from "./app.js";
 
 const requiredEnv = [
@@ -6,7 +7,7 @@ const requiredEnv = [
   "DATABASE_URL",
   "JWT_ACCESS_SECRET",
   "JWT_REFRESH_SECRET",
-  "TOPUP_WEBHOOK_SECRET"
+  "TOPUP_WEBHOOK_SECRET",
 ];
 for (const key of requiredEnv) {
   if (!process.env[key]) {
@@ -31,3 +32,15 @@ process.on("unhandledRejection", (reason) => {
     process.exit(1);
   });
 });
+
+async function gracefulShutdown(signal) {
+  console.log(`Received ${signal}. Closing server gracefully...`);
+  server.close(async () => {
+    await prisma.$disconnect();
+    console.log("Database disconnected. Bye!");
+    process.exit(0);
+  });
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
