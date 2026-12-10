@@ -25,6 +25,20 @@ export function sendToPlayer(playerId, type, payload = {}) {
   return sendToSocket(ws, type, payload);
 }
 
+export function broadcastToAll(
+  type,
+  payload = {},
+  { excludePlayerId = null, excludePlayerIds = null } = {},
+) {
+  let sentCount = 0;
+  for (const [playerId, ws] of onlinePlayers.entries()) {
+    if (excludePlayerId && playerId === excludePlayerId) continue;
+    if (excludePlayerIds && excludePlayerIds.has(playerId)) continue;
+    if (sendToSocket(ws, type, payload)) sentCount += 1;
+  }
+  return sentCount;
+}
+
 export function isPlayerOnline(playerId) {
   const ws = onlinePlayers.get(playerId);
   return Boolean(ws && ws.readyState === WebSocket.OPEN);

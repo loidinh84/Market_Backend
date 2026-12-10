@@ -338,6 +338,7 @@ async function handleMessage(ws, type, payload) {
         teamMode,
         mapId,
         customConfig,
+        teamConversationId: null,
         members: [{ player, team: 1 }],
       };
 
@@ -493,6 +494,26 @@ function handleDisconnect(playerId) {
   }
 
   leaveCustomRoom(playerId);
+}
+
+export function getPlayerCustomRoomContext(playerId) {
+  const code = playerCustomCode.get(playerId);
+  const room = code ? customRooms.get(code) : null;
+  if (!room) return null;
+
+  return {
+    scope: "custom_room",
+    roomCode: room.code,
+    teamMode: room.teamMode,
+    mapId: room.mapId,
+    matchId: null,
+    team: room.members.find((m) => m.player.id === playerId)?.team ?? 1,
+    teamConversationId: room.teamConversationId ?? null,
+    memberIds: room.members.map((m) => m.player.id),
+    setTeamConversationId(convId) {
+      room.teamConversationId = convId;
+    },
+  };
 }
 
 export function initMatchmaking({
