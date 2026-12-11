@@ -107,6 +107,19 @@ const SHOP_ITEM_PRICES = {
   item_the_doi_ten: { coins: 500 },
 };
 
+const STICKER_PACK_COUNTS = [
+  { id: "capybara", name: "Capybara", count: 24 },
+  { id: "duck", name: "Vịt Vàng", count: 20 },
+  { id: "pochacco", name: "Pochacco", count: 6 },
+];
+
+const CHAT_MODERATION_CONFIG = {
+  mode: "mask",
+  maxMessageLength: 300,
+  extraBlockedPhrases: [],
+  extraCensoredWords: [],
+};
+
 async function main() {
   // 1. Nạp cấu hình nâng cấp nhân vật vào bảng app_config (Remote Config)
   await prisma.app_config.upsert({
@@ -216,6 +229,51 @@ async function main() {
       value: SHOP_ITEM_PRICES,
     },
   });
+
+  // 7. Nạp cấu hình kiểm duyệt chat mặc định vào app_config (chỉ tạo nếu chưa có)
+  await prisma.app_config.upsert({
+    where: { key: "chat_moderation_config" },
+    update: {},
+    create: {
+      key: "chat_moderation_config",
+      value: CHAT_MODERATION_CONFIG,
+    },
+  });
+
+  // 8. Nạp danh mục gói nhãn dán & 50 nhãn dán khớp GameCatalog.cs
+  for (const pack of STICKER_PACK_COUNTS) {
+    await prisma.sticker_packs.upsert({
+      where: { id: pack.id },
+      update: { name: pack.name },
+      create: { id: pack.id, name: pack.name },
+    });
+
+    const stickerRows = [];
+    for (let i = 1; i <= pack.count; i++) {
+      const code = `${pack.id}_${String(i).padStart(2, "0")}`;
+      stickerRows.push({ id: code, pack_id: pack.id });
+    }
+    await prisma.stickers.createMany({
+      data: stickerRows,
+      skipDuplicates: true,
+    });
+  }
+
+  // 9. Khởi tạo sẵn 1 kênh Chat Thế Giới mặc định (kind = 'world') nếu chưa có
+  const existingWorld = await prisma.chat_conversations.findFirst({
+    where: { kind: "world" },
+    select: { id: true },
+  });
+  if (!existingWorld) {
+    await prisma.chat_conversations.create({
+      data: {
+        kind: "world",
+        match_id: null,
+        dm_low: null,
+        dm_high: null,
+      },
+    });
+  }
 }
 
 

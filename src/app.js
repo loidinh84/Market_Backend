@@ -15,6 +15,7 @@ import marketRoutes from "./routes/marketRoutes.js";
 import seasonRoutes from "./routes/seasonRoutes.js";
 import matchRoutes from "./routes/matchRoutes.js";
 import friendRoutes from "./routes/friendRoutes.js";
+import chatRoutes from "./routes/chatRoutes.js";
 import legalRoutes from "./routes/legalRoutes.js";
 
 const app = express();
@@ -36,6 +37,7 @@ app.use("/api/market", marketRoutes);
 app.use("/api/seasons", seasonRoutes);
 app.use("/api/matches", matchRoutes);
 app.use("/api/friends", friendRoutes);
+app.use("/api/chat", chatRoutes);
 app.use("/", legalRoutes);
 
 app.get("/api/health", async (req, res) => {

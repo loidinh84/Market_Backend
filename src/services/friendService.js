@@ -1,7 +1,10 @@
 import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
+import { isPlayerOnline } from "../realtime/wsServer.js";
+import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 
 function formatPeer(p) {
+  const online = isPlayerOnline(p.id);
   return {
     playerId: p.id,
     playerCode: p.player_code,
@@ -10,6 +13,8 @@ function formatPeer(p) {
     level: p.level,
     rankTier: p.rank_tier,
     rankPoints: p.rank_points,
+    isOnline: online,
+    isInMatch: online ? isPlayerInBattle(p.id) : false,
   };
 }
 

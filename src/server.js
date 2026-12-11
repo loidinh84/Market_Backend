@@ -3,6 +3,7 @@ import prisma from "./config/db.js";
 import app from "./app.js";
 import { initWebSocketServer } from "./realtime/wsServer.js";
 import { initMatchmaking } from "./realtime/matchmakingManager.js";
+import { initChatRealtime } from "./realtime/chatManager.js";
 import {
   initBattleRooms,
   createBattleRoom,
@@ -37,6 +38,7 @@ initMatchmaking({
   onMatchReady: createBattleRoom,
   isPlayerInBattle,
 });
+initChatRealtime();
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));

@@ -276,6 +276,34 @@ export function isPlayerInBattle(playerId) {
   return playerRoomId.has(playerId);
 }
 
+export function getPlayerBattleTeamContext(playerId) {
+  const roomId = playerRoomId.get(playerId);
+  const room = roomId ? battleRooms.get(roomId) : null;
+  if (!room || room.phase === "ended") return null;
+
+  const me = room.players.find((m) => m.player.id === playerId);
+  if (!me) return null;
+
+  const teamKey = String(me.team);
+  if (!room.teamConversationIds) room.teamConversationIds = {};
+
+  return {
+    scope: "battle_team",
+    roomCode: room.roomId.slice(0, 6).toUpperCase(),
+    teamMode: room.teamMode,
+    mapId: room.mapId,
+    matchId: room.matchId,
+    team: me.team,
+    teamConversationId: room.teamConversationIds[teamKey] ?? null,
+    memberIds: room.players
+      .filter((m) => m.team === me.team)
+      .map((m) => m.player.id),
+    setTeamConversationId(convId) {
+      room.teamConversationIds[teamKey] = convId;
+    },
+  };
+}
+
 function resolveReportedWinnerTeam(payload, senderTeam) {
   if (payload.winnerTeam === 1 || payload.winnerTeam === 2) {
     return payload.winnerTeam;
