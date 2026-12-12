@@ -83,6 +83,11 @@ export function initWebSocketServer(httpServer) {
   });
 
   wss.on("connection", async (ws, req) => {
+    // Tắt Nagle algorithm để gói tin PvP / Chat nhỏ được đẩy đi tức thì, giảm 40-200ms độ trễ
+    try {
+      req.socket?.setNoDelay?.(true);
+    } catch {}
+
     const token = extractTokenFromRequest(req);
     if (!token) {
       ws.close(4001, "Thiếu token xác thực!");

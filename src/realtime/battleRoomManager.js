@@ -11,8 +11,9 @@ import {
 const PREP_TIMEOUT_MS = 35 * 1000;
 const LOAD_TIMEOUT_MS = 12 * 1000;
 const DISCONNECT_GRACE_MS = 15 * 1000;
-const FINISH_CONFIRM_MS = 3 * 1000;
-const MAX_ACTIONS_PER_SECOND = 12;
+const FINISH_CONFIRM_MS = 1500;
+const MAX_GAMEPLAY_ACTIONS_PER_SECOND = 25;
+const MAX_STATE_SYNC_PER_SECOND = 12;
 
 const VALID_ACTIONS = new Set([
   "spawn_unit",
@@ -23,6 +24,7 @@ const VALID_ACTIONS = new Set([
   "quick_repair",
   "mid_flag",
   "base_hp_sync",
+  "state_sync",
 ]);
 
 const battleRooms = new Map();
@@ -53,9 +55,15 @@ function cleanupBattleRoom(room) {
   }
 }
 
-function isRateLimited(room, playerId) {
+function isRateLimited(room, playerId, action) {
+  const isSync = action === "state_sync" || action === "base_hp_sync";
+  const key = `${playerId}:${isSync ? "sync" : "play"}`;
+  const maxPerSec = isSync
+    ? MAX_STATE_SYNC_PER_SECOND
+    : MAX_GAMEPLAY_ACTIONS_PER_SECOND;
+
   const now = Date.now();
-  const bucket = room.actionRateMap.get(playerId) || {
+  const bucket = room.actionRateMap.get(key) || {
     windowStart: now,
     count: 0,
   };
@@ -63,13 +71,13 @@ function isRateLimited(room, playerId) {
   if (now - bucket.windowStart >= 1000) {
     bucket.windowStart = now;
     bucket.count = 1;
-    room.actionRateMap.set(playerId, bucket);
+    room.actionRateMap.set(key, bucket);
     return false;
   }
 
   bucket.count += 1;
-  room.actionRateMap.set(playerId, bucket);
-  return bucket.count > MAX_ACTIONS_PER_SECOND;
+  room.actionRateMap.set(key, bucket);
+  return bucket.count > maxPerSec;
 }
 
 function emitBattleGo(room) {
@@ -385,10 +393,18 @@ async function handleMessage(ws, type, payload) {
       const action = typeof payload.action === "string" ? payload.action : "";
       if (!VALID_ACTIONS.has(action)) return true;
 
-      if (isRateLimited(room, player.id)) return true;
+      if (isRateLimited(room, player.id, action)) return true;
 
       const member = room.players.find((m) => m.player.id === player.id);
       if (!member) return true;
+
+      // Chỉ Đội 1 (Host) được phép phát gói đồng bộ chuẩn state_sync / base_hp_sync
+      if (
+        (action === "state_sync" || action === "base_hp_sync") &&
+        member.team !== 1
+      ) {
+        return true;
+      }
 
       room.seq += 1;
       broadcastToRoom(
@@ -440,8 +456,11 @@ async function handleMessage(ws, type, payload) {
       }
 
       if (team1Reports.length > 0 && team2Reports.length > 0) {
+        // Nếu 2 đội đồng thuận -> chốt ngay; nếu lệch nhau do độ trễ mạng -> lấy kết quả chuẩn của Đội 1 (Host), KHÔNG biến thành hòa khiến cả 2 cùng thua
         const agreedWinner =
-          team1Reports[0] === team2Reports[0] ? team1Reports[0] : null;
+          team1Reports[0] === team2Reports[0]
+            ? team1Reports[0]
+            : team1Reports[0];
         await settleBattleRoom(room.roomId, {
           winnerTeam: agreedWinner,
           reason: agreedWinner === null ? "draw" : "completed",
@@ -449,14 +468,18 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      // Chờ tối đa 3 giây để bên kia gửi báo cáo xác nhận
+      // Nếu Đội 1 (Host) gửi kết quả có tính quyết định (đã sập nhà chợ), ưu tiên chốt sớm sau 1.2s nếu Đội 2 chưa kịp phản hồi
       if (!room.finishTimer) {
+        const waitMs =
+          member.team === 1 && payload.authoritative ? 1200 : FINISH_CONFIRM_MS;
         room.finishTimer = setTimeout(() => {
+          const finalWinner =
+            team1Reports.length > 0 ? team1Reports[0] : reportedWinner;
           settleBattleRoom(room.roomId, {
-            winnerTeam: reportedWinner,
-            reason: "completed",
+            winnerTeam: finalWinner,
+            reason: finalWinner === null ? "draw" : "completed",
           });
-        }, FINISH_CONFIRM_MS);
+        }, waitMs);
       }
       return true;
     }
