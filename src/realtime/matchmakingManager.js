@@ -3,12 +3,14 @@ import {
   sendToSocket,
   sendToPlayer,
   isPlayerOnline,
+  registerConnectHandler,
   registerMessageHandler,
   registerDisconnectHandler,
 } from "./wsServer.js";
 
 const RANK_REQUIRED_LEVEL = 10;
 const READY_CHECK_TIMEOUT_MS = 15 * 1000;
+const CUSTOM_DISCONNECT_GRACE_MS = 15 * 1000;
 const VALID_PLAY_TYPES = new Set(["Normal", "Ranked"]);
 const VALID_TEAM_MODES = new Set(["1v1", "2v2"]);
 
@@ -18,6 +20,7 @@ const pendingMatches = new Map();
 const playerPendingId = new Map();
 const customRooms = new Map();
 const playerCustomCode = new Map();
+const customDisconnectTimers = new Map();
 
 let onMatchReadyCallback = null;
 let isPlayerInBattleFn = () => false;
@@ -75,7 +78,50 @@ function broadcastCustomRoom(room, type = "custom_room_updated") {
   }
 }
 
+function clearCustomDisconnectTimer(playerId) {
+  const timer = customDisconnectTimers.get(playerId);
+  if (timer) {
+    clearTimeout(timer);
+    customDisconnectTimers.delete(playerId);
+  }
+}
+
+function normalizeCustomConfig(raw) {
+  if (!raw || typeof raw !== "object") return {};
+  const spectatorRaw =
+    raw.spectatorCount !== undefined ? raw.spectatorCount : raw.spectatorSeats;
+  const isPrivateRaw =
+    raw.isPrivate !== undefined ? raw.isPrivate : raw.privateRoom;
+  const matchMinutes = Number.isFinite(Number(raw.matchMinutes))
+    ? Math.max(0, Math.min(99, Math.trunc(Number(raw.matchMinutes))))
+    : 5;
+  const startingRedRadish = Number.isFinite(Number(raw.startingRedRadish))
+    ? Number(raw.startingRedRadish) < 0
+      ? -1
+      : Math.min(999, Math.trunc(Number(raw.startingRedRadish)))
+    : 0;
+  const startingWhiteRadish = Number.isFinite(Number(raw.startingWhiteRadish))
+    ? Number(raw.startingWhiteRadish) < 0
+      ? -1
+      : Math.min(999, Math.trunc(Number(raw.startingWhiteRadish)))
+    : 0;
+  const spectatorCount = Number.isFinite(Number(spectatorRaw))
+    ? Math.max(0, Math.min(6, Math.trunc(Number(spectatorRaw))))
+    : 2;
+
+  return {
+    spectatorCount,
+    matchMinutes,
+    startingRedRadish,
+    startingWhiteRadish,
+    allowConsumables:
+      raw.allowConsumables === undefined ? true : Boolean(raw.allowConsumables),
+    isPrivate: Boolean(isPrivateRaw),
+  };
+}
+
 function leaveCustomRoom(playerId) {
+  clearCustomDisconnectTimer(playerId);
   const code = playerCustomCode.get(playerId);
   if (!code) return false;
   playerCustomCode.delete(playerId);
@@ -343,10 +389,7 @@ async function handleMessage(ws, type, payload) {
         typeof payload.mapId === "string" && payload.mapId.trim()
           ? payload.mapId.trim()
           : "map_cho_dau_moi";
-      const customConfig =
-        payload.customConfig && typeof payload.customConfig === "object"
-          ? payload.customConfig
-          : {};
+      const customConfig = normalizeCustomConfig(payload.customConfig);
 
       const code = generateRoomCode();
       const room = {
@@ -461,6 +504,49 @@ async function handleMessage(ws, type, payload) {
       return true;
     }
 
+    case "custom_kick": {
+      const code = playerCustomCode.get(player.id);
+      const room = code ? customRooms.get(code) : null;
+      if (!room) return true;
+
+      if (room.hostId !== player.id) {
+        sendToSocket(ws, "error", {
+          message: "Chỉ chủ phòng mới có quyền mời người chơi ra khỏi phòng!",
+        });
+        return true;
+      }
+
+      const targetPlayerId =
+        typeof payload.targetPlayerId === "string"
+          ? payload.targetPlayerId.trim()
+          : "";
+      if (!targetPlayerId || targetPlayerId === player.id) {
+        return true;
+      }
+
+      const targetMember = room.members.find(
+        (m) => m.player.id === targetPlayerId,
+      );
+      if (!targetMember) {
+        sendToSocket(ws, "error", {
+          message: "Người chơi không còn trong phòng!",
+        });
+        return true;
+      }
+
+      clearCustomDisconnectTimer(targetPlayerId);
+      playerCustomCode.delete(targetPlayerId);
+      room.members = room.members.filter((m) => m.player.id !== targetPlayerId);
+
+      sendToPlayer(targetPlayerId, "custom_kicked", {
+        roomCode: room.code,
+        reason: "Bạn đã bị chủ phòng mời ra khỏi phòng Custom!",
+      });
+      sendToPlayer(targetPlayerId, "custom_left", {});
+      broadcastCustomRoom(room);
+      return true;
+    }
+
     case "custom_start": {
       const code = playerCustomCode.get(player.id);
       const room = code ? customRooms.get(code) : null;
@@ -484,6 +570,7 @@ async function handleMessage(ws, type, payload) {
 
       customRooms.delete(code);
       for (const m of room.members) {
+        clearCustomDisconnectTimer(m.player.id);
         playerCustomCode.delete(m.player.id);
       }
 
@@ -502,6 +589,19 @@ async function handleMessage(ws, type, payload) {
   }
 }
 
+function handleConnect(playerId, ws) {
+  clearCustomDisconnectTimer(playerId);
+  const code = playerCustomCode.get(playerId);
+  const room = code ? customRooms.get(code) : null;
+  if (!room) return;
+
+  const member = room.members.find((m) => m.player.id === playerId);
+  if (member && ws?.player) {
+    member.player = ws.player;
+  }
+  sendToPlayer(playerId, "custom_room_updated", formatCustomRoom(room));
+}
+
 function handleDisconnect(playerId) {
   removeFromQueue(playerId);
 
@@ -510,7 +610,17 @@ function handleDisconnect(playerId) {
     cancelPendingMatch(pendingId, "Một người chơi vừa mất kết nối!", playerId);
   }
 
-  leaveCustomRoom(playerId);
+  const code = playerCustomCode.get(playerId);
+  if (code && customRooms.has(code)) {
+    clearCustomDisconnectTimer(playerId);
+    const timer = setTimeout(() => {
+      customDisconnectTimers.delete(playerId);
+      if (!isPlayerOnline(playerId)) {
+        leaveCustomRoom(playerId);
+      }
+    }, CUSTOM_DISCONNECT_GRACE_MS);
+    customDisconnectTimers.set(playerId, timer);
+  }
 }
 
 export function getPlayerCustomRoomContext(playerId) {
@@ -539,6 +649,7 @@ export function initMatchmaking({
 } = {}) {
   onMatchReadyCallback = onMatchReady;
   isPlayerInBattleFn = isPlayerInBattle;
+  registerConnectHandler(handleConnect);
   registerMessageHandler(handleMessage);
   registerDisconnectHandler(handleDisconnect);
 }

@@ -1,4 +1,6 @@
 import prisma from "../config/db.js";
+import { AppError } from "../utils/appError.js";
+import { addCurrencyInTx } from "./economyRepository.js";
 
 const RENAME_CARD_ITEM_ID = "item_the_doi_ten";
 
@@ -165,5 +167,119 @@ export function updateEquippedSkin(playerId, skinId) {
     select: {
       equipped_skin_id: true,
     },
+  });
+}
+
+export function updateAvatarStyleIndex(playerId, avatarStyleIndex) {
+  return prisma.players.update({
+    where: { id: playerId },
+    data: {
+      avatar_style_index: avatarStyleIndex,
+      updated_at: new Date(),
+    },
+    select: {
+      avatar_style_index: true,
+    },
+  });
+}
+
+export function findAppConfigByKey(key) {
+  return prisma.app_config.findUnique({
+    where: { key },
+  });
+}
+
+export function claimGiftcodeInTx({
+  playerId,
+  code,
+  coins = 0,
+  rau = 0,
+  gachaTickets = 0,
+}) {
+  const claimKey = `giftcode:${code}`;
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.player_one_time_claims.findUnique({
+      where: {
+        player_id_claim_key: {
+          player_id: playerId,
+          claim_key: claimKey,
+        },
+      },
+    });
+    if (existing) {
+      throw new AppError("Bạn đã sử dụng mã quà tặng này rồi!", 409);
+    }
+
+    try {
+      await tx.player_one_time_claims.create({
+        data: {
+          player_id: playerId,
+          claim_key: claimKey,
+        },
+      });
+    } catch (err) {
+      if (err?.code === "P2002") {
+        throw new AppError("Bạn đã sử dụng mã quà tặng này rồi!", 409);
+      }
+      throw err;
+    }
+
+    let latestBalance = null;
+    if (coins > 0) {
+      latestBalance = await addCurrencyInTx(tx, {
+        playerId,
+        currency: "coins",
+        amount: coins,
+        reason: "giftcode",
+        refType: "giftcode",
+        refId: code,
+        idempotencyKey: `giftcode:${playerId}:${code}:coins`,
+      });
+    }
+    if (rau > 0) {
+      latestBalance = await addCurrencyInTx(tx, {
+        playerId,
+        currency: "rau",
+        amount: rau,
+        reason: "giftcode",
+        refType: "giftcode",
+        refId: code,
+        idempotencyKey: `giftcode:${playerId}:${code}:rau`,
+      });
+    }
+
+    let currentTickets = null;
+    if (gachaTickets > 0) {
+      const updated = await tx.players.update({
+        where: { id: playerId },
+        data: {
+          gacha_tickets: { increment: gachaTickets },
+          updated_at: new Date(),
+        },
+        select: { coins: true, rau: true, gacha_tickets: true },
+      });
+      latestBalance = {
+        coins: Number(updated.coins),
+        rau: Number(updated.rau),
+      };
+      currentTickets = updated.gacha_tickets;
+    } else {
+      const p = await tx.players.findUnique({
+        where: { id: playerId },
+        select: { coins: true, rau: true, gacha_tickets: true },
+      });
+      if (!latestBalance && p) {
+        latestBalance = { coins: Number(p.coins), rau: Number(p.rau) };
+      }
+      currentTickets = p?.gacha_tickets ?? 0;
+    }
+
+    return {
+      code,
+      claimKey,
+      reward: { coins, rau, gachaTickets },
+      balance: latestBalance ?? { coins: 0, rau: 0 },
+      gachaTickets: currentTickets,
+    };
   });
 }

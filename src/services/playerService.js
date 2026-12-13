@@ -5,6 +5,11 @@ import { syncOnlinePlayerProfile } from "../realtime/wsServer.js";
 
 const RANK_REQUIRED_LEVEL = 10;
 
+const DEFAULT_GIFTCODES = {
+  CHOXUAN2026: { coins: 2000, rau: 0, gachaTickets: 0, active: true },
+  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 0, active: true },
+};
+
 export async function getProfile(playerId) {
   const player = await playerRepo.findFullProfileById(playerId);
 
@@ -161,4 +166,65 @@ export async function equipSkin(playerId, skinId) {
   const updated = await playerRepo.updateEquippedSkin(playerId, skinId);
 
   return { equippedSkinId: updated.equipped_skin_id };
+}
+
+export async function updateAvatar(playerId, avatarStyleIndex) {
+  const updated = await playerRepo.updateAvatarStyleIndex(
+    playerId,
+    avatarStyleIndex,
+  );
+  syncOnlinePlayerProfile(playerId, {
+    avatarStyleIndex: updated.avatar_style_index,
+  });
+  return { avatarStyleIndex: updated.avatar_style_index };
+}
+
+export async function redeemGiftcode(playerId, rawCode) {
+  const code = String(rawCode ?? "").trim().toUpperCase();
+  if (!code) {
+    throw new AppError("Vui lòng nhập mã quà tặng!", 400);
+  }
+
+  const configRow = await playerRepo.findAppConfigByKey("giftcodes");
+  const catalog =
+    configRow?.value && typeof configRow.value === "object"
+      ? { ...DEFAULT_GIFTCODES, ...configRow.value }
+      : DEFAULT_GIFTCODES;
+
+  const entry = catalog[code];
+  if (!entry || entry.active === false) {
+    throw new AppError("Mã quà tặng không hợp lệ hoặc đã hết hạn!", 404);
+  }
+  if (entry.expiresAt && new Date(entry.expiresAt).getTime() < Date.now()) {
+    throw new AppError("Mã quà tặng đã hết hạn!", 400);
+  }
+
+  const coins = Number.isInteger(entry.coins) && entry.coins > 0 ? entry.coins : 0;
+  const rau = Number.isInteger(entry.rau) && entry.rau > 0 ? entry.rau : 0;
+  const gachaTickets =
+    Number.isInteger(entry.gachaTickets) && entry.gachaTickets > 0
+      ? entry.gachaTickets
+      : 0;
+
+  if (coins === 0 && rau === 0 && gachaTickets === 0) {
+    throw new AppError("Mã quà tặng chưa có phần thưởng hợp lệ!", 400);
+  }
+
+  const result = await playerRepo.claimGiftcodeInTx({
+    playerId,
+    code,
+    coins,
+    rau,
+    gachaTickets,
+  });
+
+  const parts = [];
+  if (coins > 0) parts.push(`+${coins.toLocaleString("en-US")} Vàng`);
+  if (rau > 0) parts.push(`+${rau.toLocaleString("en-US")} Rau`);
+  if (gachaTickets > 0) parts.push(`+${gachaTickets} Vé quay`);
+
+  return {
+    ...result,
+    message: `Nhận quà thành công: ${parts.join(" & ")}!`,
+  };
 }

@@ -1,5 +1,6 @@
 import { AppError } from "../utils/appError.js";
 import * as marketRepo from "../repositories/marketRepository.js";
+import { sendToPlayer } from "../realtime/wsServer.js";
 
 function formatListing(row, viewerPlayerId) {
   return {
@@ -97,8 +98,20 @@ export async function cancelListing({ listingId, sellerId }) {
 }
 
 export async function buyListing({ listingId, buyerId }) {
-  return marketRepo.buyListingInTx({
+  const result = await marketRepo.buyListingInTx({
     listingId: BigInt(listingId),
     buyerId,
   });
+
+  if (result?.sellerId) {
+    sendToPlayer(result.sellerId, "market_listing_sold", {
+      listingId: result.listingId,
+      buyerName: result.buyerName,
+      soldAsset: result.received,
+      earnedAsset: result.paid,
+      sellerBalance: result.sellerBalance,
+    });
+  }
+
+  return result;
 }
