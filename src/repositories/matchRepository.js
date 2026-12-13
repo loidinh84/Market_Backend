@@ -128,7 +128,7 @@ export function finishMatchInTx({
       const match = participant.matches;
       if (match.play_type !== "Bot") {
         throw new AppError(
-          "Trận đấu trực tuyến được kết thúc tự động qua máy chủ thời gian thực!",
+          "Trận đấu đã kết thúc!",
           403,
         );
       }

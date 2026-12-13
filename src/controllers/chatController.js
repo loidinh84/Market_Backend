@@ -48,10 +48,10 @@ const preferencesBodySchema = z
   );
 
 const reportAbuseBodySchema = z.object({
-  targetPlayerId: z.uuid("Mã người chơi bị báo cáo không hợp lệ!"),
+  targetPlayerId: z.uuid("Người chơi bị báo cáo không hợp lệ!"),
   messageId: z
     .string()
-    .regex(/^\d+$/, "Mã tin nhắn không hợp lệ!")
+    .regex(/^\d+$/, "Tin nhắn không hợp lệ!")
     .optional()
     .nullable(),
   channel: z.enum(["world", "team", "direct"]).default("world"),

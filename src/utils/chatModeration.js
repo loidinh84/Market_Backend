@@ -14,11 +14,9 @@ const AUTO_MUTE_MS = 2 * 60 * 1000;
 const CONFIG_CACHE_TTL_MS = 60 * 1000;
 const PLAYER_STATE_IDLE_TTL_MS = 15 * 60 * 1000;
 const PLAYER_STATE_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-
-// Trạng thái chống spam / auto-mute theo playerId trong RAM
 const playerChatStates = new Map();
 
-// Dọn định kỳ trạng thái chat của người chơi không còn hoạt động để tránh phình RAM
+
 const playerStateSweepTimer = setInterval(() => {
   const now = Date.now();
   for (const [playerId, state] of playerChatStates.entries()) {
@@ -30,7 +28,6 @@ const playerStateSweepTimer = setInterval(() => {
 }, PLAYER_STATE_SWEEP_INTERVAL_MS);
 playerStateSweepTimer.unref?.();
 
-// Bộ lọc động từ bảng app_config (key = "chat_moderation_config")
 let cachedRemoteConfig = null;
 let remoteConfigLoadedAt = 0;
 
@@ -600,14 +597,13 @@ export function evaluateChatText(rawText, remoteConfig = null) {
     }
   }
 
-  // 3b. Cụm từ không dấu đã kiểm duyệt an toàn
   for (const phrase of FOLDED_PHRASES) {
     const rx = buildWordBoundaryRegex(phrase);
     for (const m of foldedText.matchAll(rx)) {
       const origS = startIdx[m.index];
       const origE = endIdx[m.index + m[0].length - 1];
       const origSlice = lowerOriginal.slice(origS, origE);
-      // Tránh bắt nhầm nếu có chữ "các", "buổi", "lớn", "lộn", "đeo", "dù", "đủ"
+    
       if (
         /(?<![\p{L}\p{N}])(?:các|buổi|lớn|lộn|đeo|đèo|dẻo|đủ|dù)(?![\p{L}\p{N}])/iu.test(
           origSlice,
@@ -870,9 +866,7 @@ export async function moderateChatMessage({
   };
 }
 
-/**
- * Kiểm tra tên hiển thị (đăng ký / đổi tên): chặn mọi từ thô tục, cá cược, URL và ký tự ẩn.
- */
+
 export function evaluateDisplayName(rawName, remoteConfig = null) {
   const cleaned = stripInvisibleChars(rawName);
   if (cleaned.length < 2) {

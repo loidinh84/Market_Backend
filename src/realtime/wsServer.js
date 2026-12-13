@@ -173,7 +173,7 @@ export function initWebSocketServer(httpServer) {
       req.socket?.setNoDelay?.(true);
     } catch {}
 
-    // Gắn listener sớm trước mọi lệnh await để không rò rỉ socket zombie hoặc rơi gói tin đầu
+    
     let closedEarly = false;
     let isReady = false;
     let registeredUserId = null;
@@ -281,7 +281,7 @@ export function initWebSocketServer(httpServer) {
       onlineCount: onlinePlayers.size,
     });
 
-    // Xử lý các gói tin client lỡ gửi sớm trong lúc server đang đọc DB
+    
     for (const rawData of earlyMessages) {
       if (closedEarly || ws.readyState !== WebSocket.OPEN) break;
       await processSocketMessage(ws, rawData);

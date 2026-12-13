@@ -242,7 +242,10 @@ export async function sendDirectMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   let convId = conversationId;
@@ -260,7 +263,10 @@ export async function sendDirectMessage({
     await assertAcceptedFriendship(playerId, peerId);
   } else {
     await assertAcceptedFriendship(playerId, peerId);
-    const conv = await chatRepo.findOrCreateDirectConversation(playerId, peerId);
+    const conv = await chatRepo.findOrCreateDirectConversation(
+      playerId,
+      peerId,
+    );
     convId = conv.id;
   }
 
@@ -415,7 +421,10 @@ export async function sendWorldMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   if (cleanStickerId) {
@@ -562,7 +571,10 @@ export async function sendTeamMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   if (cleanStickerId) {
@@ -630,33 +642,32 @@ export async function sendTeamMessage({
   };
 }
 
-// ============================================================================
-// BÁO CÁO VI PHẠM NGÔN TỪ / QUẤY RỐI (Tuân thủ chính sách UGC Google Play)
-// ============================================================================
-
 const REPORT_SAME_TARGET_COOLDOWN_MS = 5 * 60 * 1000;
 const REPORT_HOURLY_WINDOW_MS = 60 * 60 * 1000;
 const MAX_REPORTS_PER_HOUR = 10;
 const reporterActivityMap = new Map();
 
-const reportStateSweepTimer = setInterval(() => {
-  const now = Date.now();
-  for (const [reporterId, entry] of reporterActivityMap.entries()) {
-    const recent = entry.timestamps.filter(
-      (ts) => now - ts <= REPORT_HOURLY_WINDOW_MS,
-    );
-    if (recent.length === 0) {
-      reporterActivityMap.delete(reporterId);
-    } else {
-      entry.timestamps = recent;
-      for (const [targetId, ts] of entry.byTarget.entries()) {
-        if (now - ts > REPORT_SAME_TARGET_COOLDOWN_MS) {
-          entry.byTarget.delete(targetId);
+const reportStateSweepTimer = setInterval(
+  () => {
+    const now = Date.now();
+    for (const [reporterId, entry] of reporterActivityMap.entries()) {
+      const recent = entry.timestamps.filter(
+        (ts) => now - ts <= REPORT_HOURLY_WINDOW_MS,
+      );
+      if (recent.length === 0) {
+        reporterActivityMap.delete(reporterId);
+      } else {
+        entry.timestamps = recent;
+        for (const [targetId, ts] of entry.byTarget.entries()) {
+          if (now - ts > REPORT_SAME_TARGET_COOLDOWN_MS) {
+            entry.byTarget.delete(targetId);
+          }
         }
       }
     }
-  }
-}, 10 * 60 * 1000);
+  },
+  10 * 60 * 1000,
+);
 reportStateSweepTimer.unref?.();
 
 export async function reportChatAbuse({

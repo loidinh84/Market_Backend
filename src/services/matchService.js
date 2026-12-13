@@ -99,7 +99,7 @@ export async function startMatch({
 }) {
   if (playType !== "Bot") {
     throw new AppError(
-      "Chế độ đấu người chơi (Thường, Xếp hạng, Custom) phải khởi tạo qua máy chủ thời gian thực!",
+      "Lỗi trận đấu!",
       403,
     );
   }
@@ -120,7 +120,7 @@ export async function startMatch({
   }
 
   if (!map || map.is_coming_soon) {
-    throw new AppError("Bản đồ không tồn tại hoặc sắp ra mắt!", 400);
+    throw new AppError("Bản đồ sắp ra mắt, bạn đợi nhé!", 400);
   }
 
   if (playType === "Ranked") {
