@@ -4,6 +4,7 @@ import { verifyAccessToken } from "../utils/token.js";
 
 const onlinePlayers = new Map();
 const messageHandlers = [];
+const connectHandlers = [];
 const disconnectHandlers = [];
 
 const HEARTBEAT_INTERVAL_MS = 30 * 1000;
@@ -97,6 +98,10 @@ export function syncOnlinePlayerProfile(playerId, patch = {}) {
 
 export function registerMessageHandler(handler) {
   messageHandlers.push(handler);
+}
+
+export function registerConnectHandler(handler) {
+  connectHandlers.push(handler);
 }
 
 export function registerDisconnectHandler(handler) {
@@ -280,6 +285,14 @@ export function initWebSocketServer(httpServer) {
       player: ws.player,
       onlineCount: onlinePlayers.size,
     });
+
+    for (const handler of connectHandlers) {
+      try {
+        handler(ws.player.id, ws);
+      } catch (err) {
+        console.error("[WS] Lỗi connect handler:", err);
+      }
+    }
 
     
     for (const rawData of earlyMessages) {

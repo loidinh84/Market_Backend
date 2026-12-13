@@ -293,6 +293,23 @@ export async function findPlayerMatchHistory({
             maps: {
               select: { id: true, name: true },
             },
+            match_participants: {
+              select: {
+                player_id: true,
+                team: true,
+                result: true,
+                players: {
+                  select: {
+                    id: true,
+                    player_code: true,
+                    display_name: true,
+                    avatar_style_index: true,
+                    level: true,
+                    rank_tier: true,
+                  },
+                },
+              },
+            },
           },
         },
       },

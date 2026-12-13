@@ -7,8 +7,10 @@ const router = Router();
 router.use(requireAuth);
 router.get("/profile", playerController.getProfile);
 router.patch("/name", playerController.rename);
+router.patch("/avatar", playerController.updateAvatar);
 router.patch("/selected-character", playerController.selectCharacter);
 router.put("/match-preferences", playerController.updateMatchPreferences);
 router.patch("/equipped-skin", playerController.equipSkin);
+router.post("/giftcode", playerController.redeemGiftcode);
 
 export default router;

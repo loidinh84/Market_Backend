@@ -5,6 +5,7 @@ import * as gachaRepo from "../repositories/gachaRepository.js";
 
 const DUPLICATE_CHARACTER_COINS = 1500;
 const DUPLICATE_SKIN_COINS = 500;
+const DEFAULT_GACHA_TICKET_PRICE = { coins: 100, rau: 10 };
 
 export async function getGachaStatus(playerId) {
   const banner = await gachaRepo.findActiveBanner();
@@ -50,7 +51,7 @@ export async function getGachaStatus(playerId) {
         claimed: claimedSet.has(m.pulls_required),
       })),
     },
-    ticketPrice: ticketPriceConfig?.value ?? null,
+    ticketPrice: ticketPriceConfig?.value ?? DEFAULT_GACHA_TICKET_PRICE,
     playerState: {
       gachaTickets: player.gacha_tickets,
       pityCount: state?.pity_count ?? 0,
@@ -86,7 +87,11 @@ export async function buyGachaTickets({
   }
 
   const priceConfig = await gachaRepo.findAppConfigByKey("gacha_ticket_price");
-  const unitPrice = priceConfig?.value?.[currency];
+  const effectivePriceMap =
+    priceConfig?.value && typeof priceConfig.value === "object"
+      ? priceConfig.value
+      : DEFAULT_GACHA_TICKET_PRICE;
+  const unitPrice = effectivePriceMap?.[currency];
 
   if (!Number.isInteger(unitPrice) || unitPrice <= 0) {
     throw new AppError("Loại tiền này hiện không hỗ trợ mua vé quay!", 400);

@@ -1,6 +1,6 @@
 import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
-import { isPlayerOnline } from "../realtime/wsServer.js";
+import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 
 function formatPeer(p) {
@@ -101,7 +101,8 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     throw new AppError("Không thể tự gửi lời mời kết bạn cho chính mình!", 400);
   }
 
-  const [target, existing] = await Promise.all([
+  const [sender, target, existing] = await Promise.all([
+    friendRepo.findPlayerById(playerId),
     friendRepo.findPlayerById(targetPlayerId),
     friendRepo.findFriendshipPair(playerId, targetPlayerId),
   ]);
@@ -131,6 +132,11 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
         status: "accepted",
         respondedAt: new Date(),
       });
+      sendToPlayer(targetPlayerId, "friend_request_accepted", {
+        byPlayerId: playerId,
+        byDisplayName: sender?.display_name ?? "Người chơi",
+        byPlayerCode: sender?.player_code ?? "",
+      });
       return {
         targetPlayerId,
         status: accepted.status,
@@ -145,6 +151,11 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
       requestedBy: playerId,
       respondedAt: null,
     });
+    sendToPlayer(targetPlayerId, "friend_request_received", {
+      fromPlayerId: playerId,
+      fromDisplayName: sender?.display_name ?? "Người chơi",
+      fromPlayerCode: sender?.player_code ?? "",
+    });
     return {
       targetPlayerId,
       status: reopened.status,
@@ -156,6 +167,12 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     playerA: playerId,
     playerB: targetPlayerId,
     requestedBy: playerId,
+  });
+
+  sendToPlayer(targetPlayerId, "friend_request_received", {
+    fromPlayerId: playerId,
+    fromDisplayName: sender?.display_name ?? "Người chơi",
+    fromPlayerCode: sender?.player_code ?? "",
   });
 
   return {
@@ -184,12 +201,25 @@ export async function respondFriendRequest({
   }
 
   const nextStatus = action === "accept" ? "accepted" : "rejected";
-  const updated = await friendRepo.updateFriendshipStatus({
-    playerA: playerId,
-    playerB: targetPlayerId,
-    status: nextStatus,
-    respondedAt: new Date(),
-  });
+  const [updated, responder] = await Promise.all([
+    friendRepo.updateFriendshipStatus({
+      playerA: playerId,
+      playerB: targetPlayerId,
+      status: nextStatus,
+      respondedAt: new Date(),
+    }),
+    nextStatus === "accepted"
+      ? friendRepo.findPlayerById(playerId)
+      : Promise.resolve(null),
+  ]);
+
+  if (nextStatus === "accepted") {
+    sendToPlayer(targetPlayerId, "friend_request_accepted", {
+      byPlayerId: playerId,
+      byDisplayName: responder?.display_name ?? "Người chơi",
+      byPlayerCode: responder?.player_code ?? "",
+    });
+  }
 
   return {
     targetPlayerId,

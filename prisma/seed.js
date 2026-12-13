@@ -120,6 +120,16 @@ const CHAT_MODERATION_CONFIG = {
   extraCensoredWords: [],
 };
 
+const GACHA_TICKET_PRICE = {
+  coins: 100,
+  rau: 10,
+};
+
+const DEFAULT_GIFTCODES = {
+  CHOXUAN2026: { coins: 2000, rau: 0, gachaTickets: 0, active: true },
+  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 0, active: true },
+};
+
 async function main() {
   // 1. Nạp cấu hình nâng cấp nhân vật vào bảng app_config (Remote Config)
   await prisma.app_config.upsert({
@@ -230,13 +240,31 @@ async function main() {
     },
   });
 
-  // 7. Nạp cấu hình kiểm duyệt chat mặc định vào app_config (chỉ tạo nếu chưa có)
+  // 7. Nạp cấu hình kiểm duyệt chat, giá vé quay và giftcode mặc định
   await prisma.app_config.upsert({
     where: { key: "chat_moderation_config" },
     update: {},
     create: {
       key: "chat_moderation_config",
       value: CHAT_MODERATION_CONFIG,
+    },
+  });
+
+  await prisma.app_config.upsert({
+    where: { key: "gacha_ticket_price" },
+    update: {},
+    create: {
+      key: "gacha_ticket_price",
+      value: GACHA_TICKET_PRICE,
+    },
+  });
+
+  await prisma.app_config.upsert({
+    where: { key: "giftcodes" },
+    update: {},
+    create: {
+      key: "giftcodes",
+      value: DEFAULT_GIFTCODES,
     },
   });
 
