@@ -97,6 +97,13 @@ export async function startMatch({
   characterIds,
   itemIds = [],
 }) {
+  if (playType !== "Bot") {
+    throw new AppError(
+      "Chế độ đấu người chơi (Thường, Xếp hạng, Custom) phải khởi tạo qua máy chủ thời gian thực!",
+      403,
+    );
+  }
+
   const uniqueCharIds = [...new Set(characterIds)];
   const uniqueItemIds = [...new Set(itemIds)];
 

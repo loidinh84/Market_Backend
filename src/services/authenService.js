@@ -8,6 +8,8 @@ import {
 } from "../utils/token.js";
 import * as authRepo from "../repositories/authRepository.js";
 import { verifyRefreshToken } from "../utils/token.js";
+import { validateDisplayName } from "../utils/chatModeration.js";
+import { kickPlayerSocket } from "../realtime/wsServer.js";
 
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -68,9 +70,15 @@ export async function register({
     throw new AppError("Tên tài khoản đã tồn tại!", 409);
   }
 
+  const rawDisplayName = (displayName || username).slice(0, 24);
+  const nameCheck = await validateDisplayName(rawDisplayName);
+  if (!nameCheck.ok) {
+    throw new AppError(nameCheck.warningMessage, 400);
+  }
+
   const passwordHash = await bcrypt.hash(password, 10);
   const playerCode = await generateUniquePlayerCode();
-  const finalDisplayName = (displayName || username).slice(0, 24);
+  const finalDisplayName = nameCheck.cleaned;
 
   const { user, player } = await authRepo.createUserWithStarterData({
     username,
@@ -147,7 +155,7 @@ export async function refresh({ refreshToken, deviceInfo }) {
 
   if (!stored || stored.revoked_at || stored.expires_at < new Date()) {
     throw new AppError(
-      "Phiên đăng nhập đã hết hạn, vuii lòng đăng nhập lại",
+      "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại",
       401,
     );
   }
@@ -204,6 +212,7 @@ export async function deleteAccount({ userId, password }) {
   }
 
   await authRepo.anonymizeAndDeleteAccountInTx(userId);
+  kickPlayerSocket(userId, "Tài khoản của bạn đã bị xóa!", 4003);
   return { deleted: true };
 }
 
@@ -224,5 +233,6 @@ export async function deleteAccountByCredentials({ username, password }) {
   }
 
   await authRepo.anonymizeAndDeleteAccountInTx(user.id);
+  kickPlayerSocket(user.id, "Tài khoản của bạn đã bị xóa!", 4003);
   return { deleted: true };
 }

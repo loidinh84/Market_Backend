@@ -12,9 +12,23 @@ const VIOLATION_WINDOW_MS = 5 * 60 * 1000;
 const VIOLATIONS_FOR_MUTE = 5;
 const AUTO_MUTE_MS = 2 * 60 * 1000;
 const CONFIG_CACHE_TTL_MS = 60 * 1000;
+const PLAYER_STATE_IDLE_TTL_MS = 15 * 60 * 1000;
+const PLAYER_STATE_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 
 // Trạng thái chống spam / auto-mute theo playerId trong RAM
 const playerChatStates = new Map();
+
+// Dọn định kỳ trạng thái chat của người chơi không còn hoạt động để tránh phình RAM
+const playerStateSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [playerId, state] of playerChatStates.entries()) {
+    const idleFor = now - (state.lastActivityAt || 0);
+    if (idleFor > PLAYER_STATE_IDLE_TTL_MS && state.mutedUntil <= now) {
+      playerChatStates.delete(playerId);
+    }
+  }
+}, PLAYER_STATE_SWEEP_INTERVAL_MS);
+playerStateSweepTimer.unref?.();
 
 // Bộ lọc động từ bảng app_config (key = "chat_moderation_config")
 let cachedRemoteConfig = null;
@@ -313,6 +327,7 @@ const SAFE_EXACT_WORDS = new Set([
 
 function stripInvisibleChars(raw) {
   return String(raw ?? "")
+    .normalize("NFC")
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
     .replace(/\r?\n+/g, " ")
     .replace(/\s{2,}/g, " ")
@@ -397,10 +412,11 @@ async function getRemoteModerationConfig() {
   return cachedRemoteConfig;
 }
 
-function getOrCreatePlayerState(playerId) {
+function getOrCreatePlayerState(playerId, now = Date.now()) {
   let state = playerChatStates.get(playerId);
   if (!state) {
     state = {
+      lastActivityAt: now,
       lastSentAt: 0,
       lastWorldSentAt: 0,
       recentSentTimestamps: [],
@@ -412,6 +428,8 @@ function getOrCreatePlayerState(playerId) {
       mutedUntil: 0,
     };
     playerChatStates.set(playerId, state);
+  } else {
+    state.lastActivityAt = now;
   }
   return state;
 }
@@ -591,7 +609,9 @@ export function evaluateChatText(rawText, remoteConfig = null) {
       const origSlice = lowerOriginal.slice(origS, origE);
       // Tránh bắt nhầm nếu có chữ "các", "buổi", "lớn", "lộn", "đeo", "dù", "đủ"
       if (
-        /\b(?:các|buổi|lớn|lộn|đeo|đèo|dẻo|đủ|dù)\b/iu.test(origSlice)
+        /(?<![\p{L}\p{N}])(?:các|buổi|lớn|lộn|đeo|đèo|dẻo|đủ|dù)(?![\p{L}\p{N}])/iu.test(
+          origSlice,
+        )
       ) {
         continue;
       }
@@ -701,7 +721,7 @@ export async function moderateChatMessage({
   channel = "direct",
 }) {
   const now = Date.now();
-  const state = getOrCreatePlayerState(playerId);
+  const state = getOrCreatePlayerState(playerId, now);
   const isWorld = channel === "world";
 
   // 1. Kiểm tra đang bị khóa chat tạm thời do vi phạm liên tiếp
@@ -848,4 +868,46 @@ export async function moderateChatMessage({
     moderated: evalResult.moderated,
     warningMessage: notice,
   };
+}
+
+/**
+ * Kiểm tra tên hiển thị (đăng ký / đổi tên): chặn mọi từ thô tục, cá cược, URL và ký tự ẩn.
+ */
+export function evaluateDisplayName(rawName, remoteConfig = null) {
+  const cleaned = stripInvisibleChars(rawName);
+  if (cleaned.length < 2) {
+    return {
+      ok: false,
+      cleaned,
+      warningMessage: "Tên hiển thị cần tối thiểu 2 ký tự hợp lệ!",
+    };
+  }
+  if (cleaned.length > 24) {
+    return {
+      ok: false,
+      cleaned,
+      warningMessage: "Tên hiển thị tối đa 24 ký tự!",
+    };
+  }
+
+  const evalResult = evaluateChatText(cleaned, remoteConfig);
+  if (!evalResult.ok || evalResult.moderated) {
+    return {
+      ok: false,
+      cleaned,
+      warningMessage:
+        "Tên hiển thị chứa ngôn từ không phù hợp hoặc liên kết bị cấm. Vui lòng chọn tên khác!",
+    };
+  }
+
+  return {
+    ok: true,
+    cleaned,
+    warningMessage: null,
+  };
+}
+
+export async function validateDisplayName(rawName) {
+  const remoteConfig = await getRemoteModerationConfig();
+  return evaluateDisplayName(rawName, remoteConfig);
 }

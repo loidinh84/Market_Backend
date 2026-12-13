@@ -5,7 +5,7 @@ const renameSchema = z.object({
   displayName: z
     .string()
     .trim()
-    .min(2, "Tên hiện thị quá ngắn!")
+    .min(2, "Tên hiển thị quá ngắn!")
     .max(24, "Tên hiển thị quá dài!"),
 });
 

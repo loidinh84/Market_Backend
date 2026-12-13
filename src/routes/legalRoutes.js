@@ -62,16 +62,17 @@ router.get("/privacy", (_req, res) => {
 
       <h2>1. Dữ liệu chúng tôi thu thập (Data We Collect)</h2>
       <ul>
-        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập (username), mật khẩu đã mã hóa một chiều (bcrypt hash), tên hiển thị trong game và mã người chơi (player code).</li>
+        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập (username), mật khẩu đã mã hóa một chiều (bcrypt hash), địa chỉ email/ID liên kết (nếu đăng nhập bằng Google), tên hiển thị trong game và mã người chơi (player code).</li>
         <li><strong>Dữ liệu tiến trình game:</strong> Cấp độ, điểm kinh nghiệm, bậc xếp hạng, số dư tiền ảo trong game (Vàng, Rau, Vé Quay), danh sách nhân vật, trang phục, vật phẩm, danh sách bạn bè và lịch sử trận đấu.</li>
-        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ, ảnh/video, micro, tin nhắn chat tự do hay thông tin thanh toán/thẻ ngân hàng.</li>
+        <li><strong>Tin nhắn cộng đồng & kiểm duyệt an toàn (Chat &amp; UGC Safety):</strong> Tin nhắn bạn gửi trong kênh Thế Giới, Tổ Đội và trò chuyện 1-1 với bạn bè được lưu trên máy chủ để hiển thị lịch sử, tự động lọc/chặn ngôn từ vi phạm (cá cược, lừa đảo, liên kết ngoài, ngôn từ thô tục) và phục vụ xử lý báo cáo vi phạm (Report) / chặn người dùng (Block).</li>
+        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ điện thoại, ảnh/video cá nhân, micro hay thông tin thẻ ngân hàng/thanh toán.</li>
       </ul>
 
       <h2>2. Mục đích sử dụng (How We Use Data)</h2>
       <ul>
         <li>Lưu trữ tiến trình tài khoản trên máy chủ để bạn có thể đăng nhập lại sau khi gỡ hoặc đổi thiết bị.</li>
-        <li>Ghép trận trực tuyến (PvP), hiển thị bảng xếp hạng mùa giải, kết bạn và trao đổi vật phẩm trong Chợ phiên.</li>
-        <li>Bảo mật tài khoản, phòng chống gian lận và giữ ổn định máy chủ.</li>
+        <li>Ghép trận trực tuyến (PvP), hiển thị bảng xếp hạng mùa giải, kết bạn, trò chuyện có kiểm duyệt ngôn ngữ và trao đổi vật phẩm trong Chợ phiên.</li>
+        <li>Bảo mật tài khoản, phòng chống gian lận, ngăn chặn hành vi quấy rối/spam và giữ ổn định máy chủ.</li>
       </ul>
 
       <h2>3. Chia sẻ dữ liệu & Bảo mật (Data Sharing & Security)</h2>
@@ -126,13 +127,13 @@ function renderDeleteAccountPage({ status = null, message = "" } = {}) {
 
     <h2>Dữ liệu bị xóa khi xác nhận (Data Deleted)</h2>
     <ul>
-      <li>Thông tin đăng nhập (username, mật khẩu mã hóa) và toàn bộ phiên đăng nhập.</li>
-      <li>Hồ sơ người chơi, nhân vật, trang phục, túi vật phẩm, danh sách bạn bè và sạp Chợ phiên đang treo.</li>
+      <li>Thông tin đăng nhập (username, mật khẩu mã hóa, liên kết email/Google) và toàn bộ phiên đăng nhập.</li>
+      <li>Hồ sơ người chơi (tên hiển thị, ảnh đại diện, số dư tài nguyên, thứ hạng), nhân vật, trang phục, túi vật phẩm, cấu hình phòng, danh sách bạn bè, thành viên hội thoại riêng và sạp Chợ phiên đang treo.</li>
     </ul>
 
     <h2>Dữ liệu ẩn danh giữ lại (Anonymized Records Retained)</h2>
     <ul>
-      <li>Lịch sử trận đấu đã hoàn tất được giữ dưới dạng ẩn danh (không gắn với danh tính cá nhân) để không làm sai lệch lịch sử thi đấu của đối thủ.</li>
+      <li>Lịch sử trận đấu đã hoàn tất và tin nhắn cũ trong kênh chung được giữ dưới danh tính ẩn danh (<em>"Người chơi đã xóa"</em>, không gắn với danh tính cá nhân) để không làm sai lệch lịch sử thi đấu của đối thủ hoặc ngữ cảnh xử lý vi phạm.</li>
     </ul>
 
     ${formHtml}
