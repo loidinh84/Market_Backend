@@ -37,5 +37,6 @@ router.patch(
   "/conversations/:conversationId/preferences",
   chatController.updatePreferences,
 );
+router.post("/report", chatSendLimiter, chatController.reportAbuse);
 
 export default router;

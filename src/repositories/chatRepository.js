@@ -428,3 +428,46 @@ export function findStickerById(stickerId) {
     select: { id: true, pack_id: true },
   });
 }
+
+export function findChatMessageById(messageId) {
+  return prisma.chat_messages.findUnique({
+    where: { id: BigInt(messageId) },
+    select: {
+      id: true,
+      conversation_id: true,
+      sender_id: true,
+      text: true,
+      sticker_id: true,
+      created_at: true,
+    },
+  });
+}
+
+const MAX_STORED_CHAT_REPORTS = 500;
+
+export async function appendChatAbuseReport(reportEntry) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.app_config.findUnique({
+      where: { key: "chat_abuse_reports" },
+    });
+    const list = Array.isArray(existing?.value) ? [...existing.value] : [];
+    list.push(reportEntry);
+    const trimmed =
+      list.length > MAX_STORED_CHAT_REPORTS
+        ? list.slice(list.length - MAX_STORED_CHAT_REPORTS)
+        : list;
+
+    await tx.app_config.upsert({
+      where: { key: "chat_abuse_reports" },
+      update: {
+        value: trimmed,
+        updated_at: new Date(),
+      },
+      create: {
+        key: "chat_abuse_reports",
+        value: trimmed,
+      },
+    });
+    return reportEntry;
+  });
+}

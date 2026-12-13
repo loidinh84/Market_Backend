@@ -97,6 +97,13 @@ export async function startMatch({
   characterIds,
   itemIds = [],
 }) {
+  if (playType !== "Bot") {
+    throw new AppError(
+      "Lỗi trận đấu!",
+      403,
+    );
+  }
+
   const uniqueCharIds = [...new Set(characterIds)];
   const uniqueItemIds = [...new Set(itemIds)];
 
@@ -113,7 +120,7 @@ export async function startMatch({
   }
 
   if (!map || map.is_coming_soon) {
-    throw new AppError("Bản đồ không tồn tại hoặc sắp ra mắt!", 400);
+    throw new AppError("Bản đồ sắp ra mắt, bạn đợi nhé!", 400);
   }
 
   if (playType === "Ranked") {

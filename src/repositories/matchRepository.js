@@ -126,6 +126,13 @@ export function finishMatchInTx({
       }
 
       const match = participant.matches;
+      if (match.play_type !== "Bot") {
+        throw new AppError(
+          "Trận đấu đã kết thúc!",
+          403,
+        );
+      }
+
       const endedAt = new Date();
       const MIN_REWARD_DURATION_MS = 15 * 1000;
       const durationMs = endedAt.getTime() - match.started_at.getTime();

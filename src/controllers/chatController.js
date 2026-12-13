@@ -47,6 +47,25 @@ const preferencesBodySchema = z
     { message: "Cần truyền isPinned hoặc isHidden!" },
   );
 
+const reportAbuseBodySchema = z.object({
+  targetPlayerId: z.uuid("Người chơi bị báo cáo không hợp lệ!"),
+  messageId: z
+    .string()
+    .regex(/^\d+$/, "Tin nhắn không hợp lệ!")
+    .optional()
+    .nullable(),
+  channel: z.enum(["world", "team", "direct"]).default("world"),
+  reason: z.enum([
+    "profanity",
+    "spam",
+    "scam_gambling",
+    "harassment",
+    "other",
+  ]),
+  details: z.string().trim().max(300, "Mô tả tối đa 300 ký tự!").optional().nullable(),
+  alsoBlock: z.boolean().optional().default(false),
+});
+
 export async function listConversations(req, res) {
   const data = await chatService.listDirectConversations(req.user.id);
   res.status(200).json({ success: true, data });
@@ -160,4 +179,13 @@ export async function sendTeamMessage(req, res) {
     stickerId,
   });
   res.status(201).json({ success: true, data });
+}
+
+export async function reportAbuse(req, res) {
+  const body = reportAbuseBodySchema.parse(req.body ?? {});
+  const data = await chatService.reportChatAbuse({
+    reporterId: req.user.id,
+    ...body,
+  });
+  res.status(201).json({ success: true, message: data.message, data });
 }

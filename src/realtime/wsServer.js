@@ -52,12 +52,97 @@ export function getPlayerSocket(playerId) {
   return onlinePlayers.get(playerId) ?? null;
 }
 
+export function kickPlayerSocket(
+  playerId,
+  reason = "Phiên đăng nhập đã bị đóng!",
+  code = 4003,
+) {
+  const ws = onlinePlayers.get(playerId);
+  if (!ws) return false;
+
+  onlinePlayers.delete(playerId);
+  sendToSocket(ws, "kicked", { reason });
+  try {
+    ws.close(code, reason.slice(0, 120));
+  } catch {}
+
+  for (const handler of disconnectHandlers) {
+    try {
+      handler(playerId, ws);
+    } catch (err) {
+      console.error("[WS] Lỗi disconnect handler khi kick:", err);
+    }
+  }
+  return true;
+}
+
+export function syncOnlinePlayerProfile(playerId, patch = {}) {
+  const ws = onlinePlayers.get(playerId);
+  if (!ws || !ws.player || !patch || typeof patch !== "object") return false;
+
+  const allowedKeys = [
+    "displayName",
+    "avatarStyleIndex",
+    "level",
+    "rankTier",
+    "rankPoints",
+  ];
+  for (const key of allowedKeys) {
+    if (patch[key] !== undefined) {
+      ws.player[key] = patch[key];
+    }
+  }
+  return true;
+}
+
 export function registerMessageHandler(handler) {
   messageHandlers.push(handler);
 }
 
 export function registerDisconnectHandler(handler) {
   disconnectHandlers.push(handler);
+}
+
+async function processSocketMessage(ws, rawData) {
+  ws.isAlive = true;
+
+  let msg;
+  try {
+    msg = JSON.parse(rawData.toString("utf-8"));
+  } catch {
+    sendToSocket(ws, "error", { message: "Gói tin JSON không hợp lệ!" });
+    return;
+  }
+
+  if (!msg || typeof msg.type !== "string") {
+    sendToSocket(ws, "error", { message: "Thiếu trường 'type'!" });
+    return;
+  }
+
+  if (msg.type === "ping") {
+    sendToSocket(ws, "pong", { serverTime: Date.now() });
+    return;
+  }
+
+  const payload =
+    msg.payload && typeof msg.payload === "object" ? msg.payload : {};
+
+  for (const handler of messageHandlers) {
+    try {
+      const handled = await handler(ws, msg.type, payload);
+      if (handled) return;
+    } catch (err) {
+      console.error(`[WS] Lỗi xử lý sự kiện '${msg.type}':`, err);
+      sendToSocket(ws, "error", {
+        message: err.message || "Lỗi xử lý máy chủ!",
+      });
+      return;
+    }
+  }
+
+  sendToSocket(ws, "error", {
+    message: `Sự kiện '${msg.type}' không được hỗ trợ!`,
+  });
 }
 
 function extractTokenFromRequest(req) {
@@ -88,6 +173,46 @@ export function initWebSocketServer(httpServer) {
       req.socket?.setNoDelay?.(true);
     } catch {}
 
+    
+    let closedEarly = false;
+    let isReady = false;
+    let registeredUserId = null;
+    const earlyMessages = [];
+
+    ws.isAlive = true;
+
+    ws.on("pong", () => {
+      ws.isAlive = true;
+    });
+
+    ws.on("message", async (rawData) => {
+      ws.isAlive = true;
+      if (!isReady) {
+        if (earlyMessages.length < 16) {
+          earlyMessages.push(rawData);
+        }
+        return;
+      }
+      await processSocketMessage(ws, rawData);
+    });
+
+    ws.on("close", () => {
+      closedEarly = true;
+      if (registeredUserId && onlinePlayers.get(registeredUserId) === ws) {
+        onlinePlayers.delete(registeredUserId);
+        console.log(
+          `[WS] Disconnected: ${ws.player?.displayName ?? registeredUserId} | Online: ${onlinePlayers.size}`,
+        );
+        for (const handler of disconnectHandlers) {
+          try {
+            handler(registeredUserId, ws);
+          } catch (err) {
+            console.error("[WS] Lỗi disconnect handler:", err);
+          }
+        }
+      }
+    });
+
     const token = extractTokenFromRequest(req);
     if (!token) {
       ws.close(4001, "Thiếu token xác thực!");
@@ -111,7 +236,13 @@ export function initWebSocketServer(httpServer) {
       });
     } catch (err) {
       console.error("[WS] Lỗi đọc user khi kết nối:", err);
-      ws.close(1011, "Lỗi máy chủ!");
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close(1011, "Lỗi máy chủ!");
+      }
+      return;
+    }
+
+    if (closedEarly || ws.readyState !== WebSocket.OPEN) {
       return;
     }
 
@@ -128,7 +259,7 @@ export function initWebSocketServer(httpServer) {
       prevSocket.close(4002, "Replaced by newer connection");
     }
 
-    ws.isAlive = true;
+    registeredUserId = user.id;
     ws.player = {
       id: user.players.id,
       playerCode: user.players.player_code,
@@ -140,6 +271,7 @@ export function initWebSocketServer(httpServer) {
     };
 
     onlinePlayers.set(user.id, ws);
+    isReady = true;
     console.log(
       `[WS] Connected: ${ws.player.displayName} (${ws.player.playerCode}) | Online: ${onlinePlayers.size}`,
     );
@@ -149,67 +281,12 @@ export function initWebSocketServer(httpServer) {
       onlineCount: onlinePlayers.size,
     });
 
-    ws.on("pong", () => {
-      ws.isAlive = true;
-    });
-
-    ws.on("message", async (rawData) => {
-      ws.isAlive = true;
-
-      let msg;
-      try {
-        msg = JSON.parse(rawData.toString("utf-8"));
-      } catch {
-        sendToSocket(ws, "error", { message: "Gói tin JSON không hợp lệ!" });
-        return;
-      }
-
-      if (!msg || typeof msg.type !== "string") {
-        sendToSocket(ws, "error", { message: "Thiếu trường 'type'!" });
-        return;
-      }
-
-      if (msg.type === "ping") {
-        sendToSocket(ws, "pong", { serverTime: Date.now() });
-        return;
-      }
-
-      const payload =
-        msg.payload && typeof msg.payload === "object" ? msg.payload : {};
-
-      for (const handler of messageHandlers) {
-        try {
-          const handled = await handler(ws, msg.type, payload);
-          if (handled) return;
-        } catch (err) {
-          console.error(`[WS] Lỗi xử lý sự kiện '${msg.type}':`, err);
-          sendToSocket(ws, "error", {
-            message: err.message || "Lỗi xử lý máy chủ!",
-          });
-          return;
-        }
-      }
-
-      sendToSocket(ws, "error", {
-        message: `Sự kiện '${msg.type}' không được hỗ trợ!`,
-      });
-    });
-
-    ws.on("close", () => {
-      if (onlinePlayers.get(user.id) === ws) {
-        onlinePlayers.delete(user.id);
-        console.log(
-          `[WS] Disconnected: ${ws.player.displayName} | Online: ${onlinePlayers.size}`,
-        );
-        for (const handler of disconnectHandlers) {
-          try {
-            handler(ws.player.id, ws);
-          } catch (err) {
-            console.error("[WS] Lỗi disconnect handler:", err);
-          }
-        }
-      }
-    });
+    
+    for (const rawData of earlyMessages) {
+      if (closedEarly || ws.readyState !== WebSocket.OPEN) break;
+      await processSocketMessage(ws, rawData);
+    }
+    earlyMessages.length = 0;
   });
 
   const heartbeat = setInterval(() => {

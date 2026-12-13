@@ -45,7 +45,7 @@ function renderPage(title, bodyHtml) {
   <div class="card">
     ${bodyHtml}
     <div class="footer">
-      ${APP_NAME} · <a href="/privacy">Chính sách quyền riêng tư (Privacy Policy)</a> · <a href="/delete-account">Xóa tài khoản (Delete Account)</a>
+      ${APP_NAME} · <a href="/privacy">Chính sách quyền riêng tư</a> · <a href="/delete-account">Xóa tài khoản</a>
     </div>
   </div>
 </body>
@@ -55,32 +55,33 @@ function renderPage(title, bodyHtml) {
 router.get("/privacy", (_req, res) => {
   res.type("html").send(
     renderPage(
-      "Chính sách quyền riêng tư / Privacy Policy",
+      "Chính sách quyền riêng tư",
       `
       <h1>Chính sách quyền riêng tư — ${APP_NAME}</h1>
-      <p><strong>Cập nhật lần cuối / Last updated:</strong> 2026</p>
+      <p><strong>Cập nhật lần cuối:</strong> 2026</p>
 
-      <h2>1. Dữ liệu chúng tôi thu thập (Data We Collect)</h2>
+      <h2>1. Dữ liệu chúng tôi thu thập</h2>
       <ul>
-        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập (username), mật khẩu đã mã hóa một chiều (bcrypt hash), tên hiển thị trong game và mã người chơi (player code).</li>
-        <li><strong>Dữ liệu tiến trình game:</strong> Cấp độ, điểm kinh nghiệm, bậc xếp hạng, số dư tiền ảo trong game (Vàng, Rau, Vé Quay), danh sách nhân vật, trang phục, vật phẩm, danh sách bạn bè và lịch sử trận đấu.</li>
-        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ, ảnh/video, micro, tin nhắn chat tự do hay thông tin thanh toán/thẻ ngân hàng.</li>
+        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập, thông tin liên kết tài khoản (nếu có) và tên hiển thị trong game.</li>
+        <li><strong>Dữ liệu tiến trình chơi:</strong> Hồ sơ người chơi, cấp độ, thứ hạng, vật phẩm/tài nguyên sở hữu, danh sách bạn bè và lịch sử trận đấu.</li>
+        <li><strong>Tin nhắn cộng đồng & kiểm duyệt an toàn:</strong> Tin nhắn bạn gửi trong kênh Thế Giới, Tổ Đội và trò chuyện với bạn bè sẽ được lưu lại, tự động lọc/chặn ngôn từ vi phạm (cá cược, lừa đảo, liên kết ngoài, ngôn từ thô tục) và phục vụ xử lý báo cáo vi phạm / chặn người dùng.</li>
+        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ điện thoại, ảnh/video cá nhân, micro hay thông tin thẻ ngân hàng/thanh toán.</li>
       </ul>
 
-      <h2>2. Mục đích sử dụng (How We Use Data)</h2>
+      <h2>2. Mục đích sử dụng</h2>
       <ul>
-        <li>Lưu trữ tiến trình tài khoản trên máy chủ để bạn có thể đăng nhập lại sau khi gỡ hoặc đổi thiết bị.</li>
-        <li>Ghép trận trực tuyến (PvP), hiển thị bảng xếp hạng mùa giải, kết bạn và trao đổi vật phẩm trong Chợ phiên.</li>
-        <li>Bảo mật tài khoản, phòng chống gian lận và giữ ổn định máy chủ.</li>
+        <li>Lưu trữ tiến trình tài khoản để bạn có thể đăng nhập lại sau khi gỡ hoặc đổi thiết bị.</li>
+        <li>Ghép trận trực tuyến, hiển thị bảng xếp hạng mùa giải, kết bạn, trò chuyện có kiểm duyệt ngôn ngữ và trao đổi vật phẩm trong Chợ phiên.</li>
+        <li>Bảo mật tài khoản, phòng chống gian lận, ngăn chặn hành vi quấy rối/spam.</li>
       </ul>
 
-      <h2>3. Chia sẻ dữ liệu & Bảo mật (Data Sharing & Security)</h2>
-      <p>Chúng tôi <strong>không bán</strong> và không chia sẻ dữ liệu cá nhân cho bên thứ ba phục vụ quảng cáo. Mọi kết nối giữa ứng dụng và máy chủ đều được mã hóa qua HTTPS/WSS.</p>
+      <h2>3. Chia sẻ dữ liệu & Bảo mật</h2>
+      <p>Chúng tôi <strong>không bán</strong> và không chia sẻ dữ liệu cá nhân cho bên thứ ba phục vụ quảng cáo. Mọi kết nối giữa ứng dụng và máy chủ đều được mã hóa.</p>
 
-      <h2>4. Quyền xóa tài khoản (Account & Data Deletion)</h2>
+      <h2>4. Quyền xóa tài khoản</h2>
       <p>Bạn có thể xóa vĩnh viễn tài khoản bất cứ lúc nào trực tiếp trong ứng dụng (<em>Cài đặt → Xóa tài khoản</em>) hoặc trực tuyến tại trang <a href="/delete-account">Yêu cầu xóa tài khoản</a>.</p>
 
-      <h2>5. Liên hệ (Contact)</h2>
+      <h2>5. Liên hệ</h2>
       <p>Mọi thắc mắc về quyền riêng tư vui lòng liên hệ: <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a>.</p>
       `,
     ),
@@ -90,7 +91,7 @@ router.get("/privacy", (_req, res) => {
 function renderDeleteAccountPage({ status = null, message = "" } = {}) {
   const alertHtml =
     status === "ok"
-      ? `<div class="alert-ok"><strong>Đã xóa tài khoản thành công!</strong> Tài khoản và dữ liệu cá nhân của bạn đã được xóa/ẩn danh vĩnh viễn khỏi hệ thống ${APP_NAME}.</div>`
+      ? `<div class="alert-ok"><strong>Đã xóa tài khoản thành công!</strong> Tài khoản và dữ liệu cá nhân của bạn đã được xóa vĩnh viễn khỏi hệ thống.</div>`
       : status === "err"
         ? `<div class="alert-err">${escapeHtml(message)}</div>`
         : "";
@@ -100,10 +101,10 @@ function renderDeleteAccountPage({ status = null, message = "" } = {}) {
       ? ""
       : `
       <form method="POST" action="/delete-account">
-        <label for="username">Tên đăng nhập (Username)</label>
+        <label for="username">Tên đăng nhập</label>
         <input id="username" name="username" type="text" required autocomplete="username" placeholder="Nhập tên đăng nhập của bạn" />
 
-        <label for="password">Mật khẩu xác nhận (Password)</label>
+        <label for="password">Mật khẩu xác nhận</label>
         <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Nhập mật khẩu để xác nhận" />
 
         <label class="check-row">
@@ -111,11 +112,11 @@ function renderDeleteAccountPage({ status = null, message = "" } = {}) {
           <span>Tôi hiểu rằng việc xóa tài khoản là <strong>vĩnh viễn và không thể khôi phục</strong>.</span>
         </label>
 
-        <button type="submit">Xóa vĩnh viễn tài khoản (Delete Account)</button>
+        <button type="submit">Xóa vĩnh viễn tài khoản</button>
       </form>`;
 
   return renderPage(
-    "Xóa tài khoản / Delete Account",
+    "Xóa tài khoản",
     `
     <h1>Yêu cầu xóa tài khoản — ${APP_NAME}</h1>
     ${alertHtml}
@@ -124,15 +125,15 @@ function renderDeleteAccountPage({ status = null, message = "" } = {}) {
       <strong>Lưu ý:</strong> Nếu bạn chỉ muốn gỡ game khỏi điện thoại mà vẫn muốn giữ lại tiến trình chơi cho lần tải sau, bạn <strong>không cần</strong> xóa tài khoản.
     </div>
 
-    <h2>Dữ liệu bị xóa khi xác nhận (Data Deleted)</h2>
+    <h2>Dữ liệu bị xóa khi xác nhận</h2>
     <ul>
-      <li>Thông tin đăng nhập (username, mật khẩu mã hóa) và toàn bộ phiên đăng nhập.</li>
-      <li>Hồ sơ người chơi, nhân vật, trang phục, túi vật phẩm, danh sách bạn bè và sạp Chợ phiên đang treo.</li>
+      <li>Thông tin đăng nhập và toàn bộ phiên đăng nhập.</li>
+      <li>Toàn bộ hồ sơ người chơi, tiến trình game, vật phẩm/tài nguyên đã sở hữu, danh sách bạn bè, hội thoại riêng và các giao dịch đang mở.</li>
     </ul>
 
-    <h2>Dữ liệu ẩn danh giữ lại (Anonymized Records Retained)</h2>
+    <h2>Dữ liệu ẩn danh giữ lại</h2>
     <ul>
-      <li>Lịch sử trận đấu đã hoàn tất được giữ dưới dạng ẩn danh (không gắn với danh tính cá nhân) để không làm sai lệch lịch sử thi đấu của đối thủ.</li>
+      <li>Lịch sử trận đấu đã hoàn tất và tin nhắn cũ trong kênh chung được giữ dưới danh tính ẩn danh (<em>"Người chơi đã xóa"</em>, không gắn với danh tính cá nhân) để không làm sai lệch lịch sử thi đấu của đối thủ hoặc ngữ cảnh xử lý vi phạm.</li>
     </ul>
 
     ${formHtml}

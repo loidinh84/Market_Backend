@@ -1,5 +1,7 @@
 import { AppError } from "../utils/appError.js";
 import * as playerRepo from "../repositories/playerRepository.js";
+import { validateDisplayName } from "../utils/chatModeration.js";
+import { syncOnlinePlayerProfile } from "../realtime/wsServer.js";
 
 const RANK_REQUIRED_LEVEL = 10;
 
@@ -75,24 +77,28 @@ export async function getProfile(playerId) {
 }
 
 export async function renamePlayer(playerId, newDisplayName) {
+  const nameCheck = await validateDisplayName(newDisplayName);
+  if (!nameCheck.ok) {
+    throw new AppError(nameCheck.warningMessage, 400);
+  }
+  const cleanName = nameCheck.cleaned;
+
   const current = await playerRepo.findPlayerSummaryById(playerId);
   if (!current) {
     throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
   }
 
-  if (current.display_name === newDisplayName) {
+  if (current.display_name === cleanName) {
     throw new AppError("Tên mới trùng với tên hiện tại!", 400);
   }
 
-  const result = await playerRepo.renamePlayerWithCard(
-    playerId,
-    newDisplayName,
-  );
+  const result = await playerRepo.renamePlayerWithCard(playerId, cleanName);
 
   if (!result) {
     throw new AppError("Bạn không đủ thẻ đổi tên!", 400);
   }
 
+  syncOnlinePlayerProfile(playerId, { displayName: result.displayName });
   return result;
 }
 
@@ -100,7 +106,7 @@ export async function selectCharacter(playerId, characterId) {
   const owned = await playerRepo.findOwnedCharacter(playerId, characterId);
 
   if (!owned) {
-    throw new AppError("Bạn chưa sỡ hữu nhân vật này!", 403);
+    throw new AppError("Bạn chưa sở hữu nhân vật này!", 403);
   }
 
   const updated = await playerRepo.updateSelectedCharacter(

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { AppError } from "../utils/appError.js";
 import { moderateChatMessage } from "../utils/chatModeration.js";
 import * as chatRepo from "../repositories/chatRepository.js";
@@ -241,7 +242,10 @@ export async function sendDirectMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   let convId = conversationId;
@@ -259,7 +263,10 @@ export async function sendDirectMessage({
     await assertAcceptedFriendship(playerId, peerId);
   } else {
     await assertAcceptedFriendship(playerId, peerId);
-    const conv = await chatRepo.findOrCreateDirectConversation(playerId, peerId);
+    const conv = await chatRepo.findOrCreateDirectConversation(
+      playerId,
+      peerId,
+    );
     convId = conv.id;
   }
 
@@ -414,7 +421,10 @@ export async function sendWorldMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   if (cleanStickerId) {
@@ -561,7 +571,10 @@ export async function sendTeamMessage({
     typeof stickerId === "string" && stickerId.trim() ? stickerId.trim() : null;
 
   if (!rawText && !cleanStickerId) {
-    throw new AppError("Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!", 400);
+    throw new AppError(
+      "Vui lòng nhập nội dung tin nhắn hoặc chọn nhãn dán!",
+      400,
+    );
   }
 
   if (cleanStickerId) {
@@ -626,5 +639,125 @@ export async function sendTeamMessage({
     message: messageForSender,
     moderated: Boolean(moderation.moderated),
     moderationNotice: moderation.warningMessage ?? null,
+  };
+}
+
+const REPORT_SAME_TARGET_COOLDOWN_MS = 5 * 60 * 1000;
+const REPORT_HOURLY_WINDOW_MS = 60 * 60 * 1000;
+const MAX_REPORTS_PER_HOUR = 10;
+const reporterActivityMap = new Map();
+
+const reportStateSweepTimer = setInterval(
+  () => {
+    const now = Date.now();
+    for (const [reporterId, entry] of reporterActivityMap.entries()) {
+      const recent = entry.timestamps.filter(
+        (ts) => now - ts <= REPORT_HOURLY_WINDOW_MS,
+      );
+      if (recent.length === 0) {
+        reporterActivityMap.delete(reporterId);
+      } else {
+        entry.timestamps = recent;
+        for (const [targetId, ts] of entry.byTarget.entries()) {
+          if (now - ts > REPORT_SAME_TARGET_COOLDOWN_MS) {
+            entry.byTarget.delete(targetId);
+          }
+        }
+      }
+    }
+  },
+  10 * 60 * 1000,
+);
+reportStateSweepTimer.unref?.();
+
+export async function reportChatAbuse({
+  reporterId,
+  targetPlayerId,
+  messageId = null,
+  channel = "world",
+  reason = "profanity",
+  details = null,
+  alsoBlock = false,
+}) {
+  if (!targetPlayerId || targetPlayerId === reporterId) {
+    throw new AppError("Không thể tự báo cáo chính mình!", 400);
+  }
+
+  const target = await friendRepo.findPlayerById(targetPlayerId);
+  if (!target) {
+    throw new AppError("Không tìm thấy người chơi bị báo cáo!", 404);
+  }
+
+  const now = Date.now();
+  let state = reporterActivityMap.get(reporterId);
+  if (!state) {
+    state = { timestamps: [], byTarget: new Map() };
+    reporterActivityMap.set(reporterId, state);
+  }
+  state.timestamps = state.timestamps.filter(
+    (ts) => now - ts <= REPORT_HOURLY_WINDOW_MS,
+  );
+  const lastTargetAt = state.byTarget.get(targetPlayerId) ?? 0;
+  if (now - lastTargetAt < REPORT_SAME_TARGET_COOLDOWN_MS) {
+    throw new AppError(
+      "Bạn vừa báo cáo người chơi này rồi. Hệ thống đang xử lý!",
+      429,
+    );
+  }
+  if (state.timestamps.length >= MAX_REPORTS_PER_HOUR) {
+    throw new AppError(
+      "Bạn đã gửi quá nhiều báo cáo trong 1 giờ. Vui lòng thử lại sau!",
+      429,
+    );
+  }
+
+  let messageExcerpt = null;
+  let verifiedMessageId = null;
+  if (messageId) {
+    const msg = await chatRepo.findChatMessageById(messageId);
+    if (msg && msg.sender_id === targetPlayerId) {
+      verifiedMessageId = msg.id.toString();
+      messageExcerpt = msg.text
+        ? String(msg.text).slice(0, 300)
+        : msg.sticker_id
+          ? `[sticker:${msg.sticker_id}]`
+          : null;
+    }
+  }
+
+  const reportEntry = {
+    id: crypto.randomUUID(),
+    reporterId,
+    targetPlayerId,
+    targetDisplayName: target.display_name,
+    targetPlayerCode: target.player_code,
+    channel,
+    messageId: verifiedMessageId ?? messageId ?? null,
+    messageExcerpt,
+    reason,
+    details: details ? String(details).trim().slice(0, 300) : null,
+    alsoBlock: Boolean(alsoBlock),
+    createdAt: new Date(now).toISOString(),
+  };
+
+  await chatRepo.appendChatAbuseReport(reportEntry);
+  state.timestamps.push(now);
+  state.byTarget.set(targetPlayerId, now);
+
+  let blocked = false;
+  if (alsoBlock) {
+    await friendRepo.upsertBlockedFriendship({
+      blockerId: reporterId,
+      targetId: targetPlayerId,
+    });
+    blocked = true;
+  }
+
+  return {
+    reportId: reportEntry.id,
+    blocked,
+    message: blocked
+      ? "Đã gửi báo cáo vi phạm và chặn người chơi này!"
+      : "Đã ghi nhận báo cáo vi phạm. Cảm ơn bạn đã góp phần giữ cộng đồng văn minh!",
   };
 }

@@ -273,6 +273,14 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
+      const isMember = pending.players.some((m) => m.player.id === player.id);
+      if (!isMember) {
+        sendToSocket(ws, "error", {
+          message: "Bạn không thuộc trận chờ này!",
+        });
+        return true;
+      }
+
       pending.acceptedIds.add(player.id);
       for (const m of pending.players) {
         sendToPlayer(m.player.id, "match_accept_progress", {
@@ -301,13 +309,22 @@ async function handleMessage(ws, type, payload) {
 
     case "match_decline": {
       const pendingId = payload.pendingId || playerPendingId.get(player.id);
-      if (pendingId) {
-        cancelPendingMatch(
-          pendingId,
-          "Một người chơi đã từ chối trận đấu!",
-          player.id,
-        );
+      const pending = pendingId ? pendingMatches.get(pendingId) : null;
+      if (!pending) return true;
+
+      const isMember = pending.players.some((m) => m.player.id === player.id);
+      if (!isMember) {
+        sendToSocket(ws, "error", {
+          message: "Bạn không thuộc trận chờ này!",
+        });
+        return true;
       }
+
+      cancelPendingMatch(
+        pending.id,
+        "Một người chơi đã từ chối trận đấu!",
+        player.id,
+      );
       return true;
     }
 

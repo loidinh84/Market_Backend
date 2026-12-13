@@ -175,11 +175,53 @@ export function anonymizeAndDeleteAccountInTx(userId) {
       },
     });
 
+    await tx.conversation_members.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_characters.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_skins.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_inventory.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_match_preferences.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_gacha_state.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.player_one_time_claims.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.season_reward_claims.deleteMany({
+      where: { player_id: userId },
+    });
+
     await tx.players.update({
       where: { id: userId },
       data: {
         display_name: "Người chơi đã xóa",
         avatar_style_index: 0,
+        level: 1,
+        exp: 0,
+        coins: 0,
+        rau: 0,
+        gacha_tickets: 0,
+        rank_tier: 0,
+        rank_points: 0,
+        highest_rank_tier: 0,
+        selected_character_id: 0,
+        equipped_skin_id: "outfit_default",
         updated_at: now,
       },
     });
