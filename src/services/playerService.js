@@ -27,6 +27,9 @@ export async function getProfile(playerId) {
     user: {
       id: player.users.id,
       username: player.users.username,
+      email: player.users.email ?? null,
+      hasPassword: Boolean(player.users.password_hash),
+      hasGoogleLinked: Boolean(player.users.google_sub),
       status: player.users.status,
       matchmakingPenaltyUntil: player.users.matchmaking_penalty_until,
     },

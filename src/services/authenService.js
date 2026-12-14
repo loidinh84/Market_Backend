@@ -10,8 +10,22 @@ import * as authRepo from "../repositories/authRepository.js";
 import { verifyRefreshToken } from "../utils/token.js";
 import { validateDisplayName } from "../utils/chatModeration.js";
 import { kickPlayerSocket } from "../realtime/wsServer.js";
+import { verifyGoogleIdToken } from "../utils/googleAuth.js";
 
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function formatUser(user) {
+  if (!user) return null;
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email ?? null,
+    hasPassword: Boolean(user.password_hash),
+    hasGoogleLinked: Boolean(user.google_sub),
+    status: user.status,
+    matchmakingPenaltyUntil: user.matchmaking_penalty_until ?? null,
+  };
+}
 
 function formatPlayer(player) {
   if (!player) return null;
@@ -91,7 +105,7 @@ export async function register({
 
   return {
     ...tokens,
-    user: { id: user.id, username: user.username },
+    user: formatUser(user),
     player: formatPlayer(player),
   };
 }
@@ -116,9 +130,88 @@ export async function login({ username, password, deviceInfo }) {
 
   return {
     ...tokens,
-    user: { id: user.id, username: user.username },
+    user: formatUser(user),
     player: formatPlayer(user.players),
   };
+}
+
+async function resolveSafeGoogleDisplayName(rawName, email, playerCode) {
+  const candidates = [];
+  if (typeof rawName === "string" && rawName.trim()) {
+    candidates.push(rawName.trim());
+  }
+  if (typeof email === "string" && email.includes("@")) {
+    candidates.push(email.split("@")[0].trim());
+  }
+
+  for (const cand of candidates) {
+    const compact = cand.replace(/\s+/g, " ").slice(0, 24).trim();
+    if (compact.length < 2) continue;
+    const check = await validateDisplayName(compact);
+    if (check.ok && check.cleaned.length >= 2) {
+      return check.cleaned.slice(0, 24);
+    }
+  }
+
+  return `Tiểu Thương ${String(playerCode).slice(-4)}`;
+}
+
+export async function loginWithGoogleClaims({ sub, email, name, deviceInfo }) {
+  let existing = await authRepo.findUserByGoogleSub(sub);
+  if (existing) {
+    if (existing.status !== "active") {
+      throw new AppError("Tài khoản đã bị khóa!", 403);
+    }
+    await authRepo.updateLastLogin(existing.id);
+    const tokens = await issueTokens(existing, deviceInfo);
+    return {
+      ...tokens,
+      isNewUser: false,
+      user: formatUser(existing),
+      player: formatPlayer(existing.players),
+    };
+  }
+
+  const playerCode = await generateUniquePlayerCode();
+  const displayName = await resolveSafeGoogleDisplayName(name, email, playerCode);
+
+  let created;
+  try {
+    created = await authRepo.createGoogleUserWithStarterData({
+      googleSub: sub,
+      email,
+      displayName,
+      playerCode,
+    });
+  } catch (err) {
+    if (err?.code === "P2002") {
+      existing = await authRepo.findUserByGoogleSub(sub);
+      if (existing && existing.status === "active") {
+        await authRepo.updateLastLogin(existing.id);
+        const tokens = await issueTokens(existing, deviceInfo);
+        return {
+          ...tokens,
+          isNewUser: false,
+          user: formatUser(existing),
+          player: formatPlayer(existing.players),
+        };
+      }
+    }
+    throw err;
+  }
+
+  const tokens = await issueTokens(created.user, deviceInfo);
+  return {
+    ...tokens,
+    isNewUser: true,
+    user: formatUser(created.user),
+    player: formatPlayer(created.player),
+  };
+}
+
+export async function loginWithGoogleIdToken({ idToken, deviceInfo }) {
+  const claims = await verifyGoogleIdToken(idToken);
+  return loginWithGoogleClaims({ ...claims, deviceInfo });
 }
 
 export async function getMe(userId) {
@@ -133,12 +226,7 @@ export async function getMe(userId) {
   }
 
   return {
-    user: {
-      id: user.id,
-      username: user.username,
-      status: user.status,
-      matchmakingPenaltyUntil: user.matchmaking_penalty_until,
-    },
+    user: formatUser(user),
     player: formatPlayer(user.players),
   };
 }
@@ -186,7 +274,7 @@ export async function refresh({ refreshToken, deviceInfo }) {
   return {
     accessToken: newAccessToken,
     refreshToken: newRefreshToken,
-    user: { id: user.id, username: user.username },
+    user: formatUser(user),
     player: formatPlayer(user.players),
   };
 }
@@ -196,19 +284,25 @@ export async function logout(refreshToken) {
   await authRepo.revokeRefreshTokenHash(tokenHash);
 }
 
-export async function deleteAccount({ userId, password }) {
+export async function deleteAccount({ userId, password, confirmText }) {
   const user = await authRepo.findUserById(userId);
   if (!user || user.status !== "active") {
     throw new AppError("Tài khoản không tồn tại hoặc đã bị xóa!", 404);
   }
 
-  if (!user.password_hash) {
-    throw new AppError("Không thể xác thực mật khẩu tài khoản này!", 400);
-  }
-
-  const isValid = await bcrypt.compare(password, user.password_hash);
-  if (!isValid) {
-    throw new AppError("Mật khẩu xác nhận không chính xác!", 401);
+  if (user.password_hash) {
+    if (typeof password !== "string" || !password) {
+      throw new AppError("Vui lòng nhập mật khẩu để xác nhận xóa tài khoản!", 400);
+    }
+    const isValid = await bcrypt.compare(password, user.password_hash);
+    if (!isValid) {
+      throw new AppError("Mật khẩu xác nhận không chính xác!", 401);
+    }
+  } else {
+    const normalized = String(confirmText ?? "").trim().toUpperCase();
+    if (normalized !== "XOA" && normalized !== "XÓA" && normalized !== "DELETE") {
+      throw new AppError("Vui lòng nhập chữ XOA để xác nhận xóa tài khoản!", 400);
+    }
   }
 
   await authRepo.anonymizeAndDeleteAccountInTx(userId);

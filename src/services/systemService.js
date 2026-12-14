@@ -1,4 +1,8 @@
 import * as systemRepo from "../repositories/systemRepository.js";
+import {
+  isGoogleBrowserOAuthEnabled,
+  isGoogleIdTokenAuthEnabled,
+} from "../utils/googleAuth.js";
 
 export async function getBootstrap() {
   const raw = await systemRepo.getBootstrapData();
@@ -6,6 +10,8 @@ export async function getBootstrap() {
   const config = Object.fromEntries(
     raw.configs.map((row) => [row.key, row.value]),
   );
+  config.google_auth_enabled = isGoogleBrowserOAuthEnabled();
+  config.google_id_token_enabled = isGoogleIdTokenAuthEnabled();
 
   return {
     serverTime: new Date().toISOString(),
