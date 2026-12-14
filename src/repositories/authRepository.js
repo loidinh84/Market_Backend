@@ -11,6 +11,70 @@ export function findUserByUsername(username) {
   });
 }
 
+export function findUserByGoogleSub(googleSub) {
+  return prisma.users.findUnique({
+    where: { google_sub: googleSub },
+    include: {
+      players: true,
+    },
+  });
+}
+
+export function createGoogleUserWithStarterData({
+  googleSub,
+  email,
+  displayName,
+  playerCode,
+}) {
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.users.create({
+      data: {
+        google_sub: googleSub,
+        email: email || null,
+        username: null,
+        password_hash: null,
+        last_login_at: new Date(),
+      },
+    });
+
+    const player = await tx.players.create({
+      data: {
+        id: user.id,
+        player_code: playerCode,
+        display_name: displayName,
+        coins: 0,
+        rau: 0,
+        gacha_tickets: 0,
+        selected_character_id: 0,
+        equipped_skin_id: "outfit_default",
+      },
+    });
+
+    await tx.player_characters.create({
+      data: {
+        player_id: user.id,
+        character_id: 0,
+      },
+    });
+
+    await tx.player_skins.create({
+      data: {
+        player_id: user.id,
+        skin_id: "outfit_default",
+      },
+    });
+
+    await tx.player_match_preferences.create({
+      data: {
+        player_id: user.id,
+        map_id: "map_cho_dau_moi",
+      },
+    });
+
+    return { user, player };
+  });
+}
+
 export function isPlayerCodeTaken(playerCode) {
   return prisma.players.findUnique({
     where: { player_code: playerCode },

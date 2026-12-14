@@ -122,7 +122,7 @@ function renderDeleteAccountPage({ status = null, message = "" } = {}) {
     ${alertHtml}
 
     <div class="note">
-      <strong>Lưu ý:</strong> Nếu bạn chỉ muốn gỡ game khỏi điện thoại mà vẫn muốn giữ lại tiến trình chơi cho lần tải sau, bạn <strong>không cần</strong> xóa tài khoản.
+      <strong>Lưu ý:</strong> Nếu bạn chỉ muốn gỡ game khỏi điện thoại mà vẫn muốn giữ lại tiến trình chơi cho lần tải sau, bạn <strong>không cần</strong> xóa tài khoản. Với tài khoản đăng nhập bằng Google, bạn có thể xóa trực tiếp trong game (<em>Cài đặt → Xóa tài khoản</em>) hoặc liên hệ <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a>.
     </div>
 
     <h2>Dữ liệu bị xóa khi xác nhận</h2>
