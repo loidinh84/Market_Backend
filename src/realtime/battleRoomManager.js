@@ -180,6 +180,11 @@ async function startBattlePhase(roomId) {
     room.prepTimer = null;
   }
 
+  if (room.pendingLoadoutSaves && room.pendingLoadoutSaves.size > 0) {
+    await Promise.allSettled(Array.from(room.pendingLoadoutSaves.values()));
+    room.pendingLoadoutSaves.clear();
+  }
+
   try {
     for (const m of room.players) {
       if (!m.loadout) {
@@ -327,6 +332,7 @@ export async function createBattleRoom({
         prepPreview: null,
       })),
       readyPlayerIds: new Set(),
+      pendingLoadoutSaves: new Map(),
       forfeitedPlayerIds: new Set(),
       leaverPlayerIds: new Set(),
       finishReports: new Map(),
@@ -478,14 +484,16 @@ async function handleMessage(ws, type, payload) {
       if (!member || room.readyPlayerIds.has(player.id)) return true;
 
       room.readyPlayerIds.add(player.id);
+      const savePromise = matchRepo.savePvpLoadoutInTx({
+        matchId: room.matchId,
+        playerId: player.id,
+        characterIds: payload.characterIds,
+        itemIds: payload.itemIds,
+        consumeItems: room.playType !== "Custom",
+      });
+      room.pendingLoadoutSaves?.set(player.id, savePromise);
       try {
-        member.loadout = await matchRepo.savePvpLoadoutInTx({
-          matchId: room.matchId,
-          playerId: player.id,
-          characterIds: payload.characterIds,
-          itemIds: payload.itemIds,
-          consumeItems: room.playType !== "Custom",
-        });
+        member.loadout = await savePromise;
         member.prepPreview = {
           characterIds: member.loadout.characterIds || [],
           itemIds: member.loadout.itemIds || [],
@@ -495,6 +503,14 @@ async function handleMessage(ws, type, payload) {
         sendToSocket(ws, "error", {
           message: err.message || "Không thể lưu đội hình ra trận!",
         });
+        return true;
+      } finally {
+        if (room.pendingLoadoutSaves?.get(player.id) === savePromise) {
+          room.pendingLoadoutSaves.delete(player.id);
+        }
+      }
+
+      if (room.phase !== "prep") {
         return true;
       }
 

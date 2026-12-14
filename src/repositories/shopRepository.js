@@ -1,6 +1,9 @@
 import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
 import { spendCurrencyInTx } from "./economyRepository.js";
+
+const SHOP_PRICE_CACHE_TTL_MS = 2 * 60 * 1000;
 
 export function findCharacterCatalogById(characterId) {
   return prisma.characters.findUnique({
@@ -138,9 +141,11 @@ export function findItemCatalogById(itemId) {
 }
 
 export function findShopItemPricesConfig() {
-  return prisma.app_config.findUnique({
-    where: { key: "shop_item_prices" },
-  });
+  return getOrSetCache("config:shop_item_prices", SHOP_PRICE_CACHE_TTL_MS, () =>
+    prisma.app_config.findUnique({
+      where: { key: "shop_item_prices" },
+    }),
+  );
 }
 
 export function buyItemInTx({
