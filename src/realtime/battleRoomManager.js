@@ -5,6 +5,7 @@ import {
   sendToPlayer,
   isPlayerOnline,
   registerMessageHandler,
+  registerConnectHandler,
   registerDisconnectHandler,
 } from "./wsServer.js";
 
@@ -33,8 +34,83 @@ const playerRoomId = new Map();
 function broadcastToRoom(room, type, payload, excludePlayerId = null) {
   for (const m of room.players) {
     if (excludePlayerId && m.player.id === excludePlayerId) continue;
+    if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
     sendToPlayer(m.player.id, type, payload);
   }
+}
+
+function electActiveHost(room) {
+  if (!room || !room.players || room.players.length === 0) return null;
+  const isEligible = (m) =>
+    !room.forfeitedPlayerIds?.has(m.player.id) &&
+    isPlayerOnline(m.player.id);
+
+  const onlineTeam1 = room.players.find((m) => m.team === 1 && isEligible(m));
+  if (onlineTeam1) return onlineTeam1;
+
+  const onlineAny = room.players.find((m) => isEligible(m));
+  if (onlineAny) return onlineAny;
+
+  return room.players.find((m) => m.team === 1) ?? room.players[0];
+}
+
+function ensureActiveHost(room) {
+  if (!room || room.settling) return;
+  const current = room.players.find((m) => m.player.id === room.hostPlayerId);
+  const currentActive =
+    current &&
+    !room.forfeitedPlayerIds?.has(current.player.id) &&
+    isPlayerOnline(current.player.id);
+  if (currentActive) return;
+
+  const nextHost = electActiveHost(room);
+  if (!nextHost || nextHost.player.id === room.hostPlayerId) return;
+
+  room.hostPlayerId = nextHost.player.id;
+  room.hostTeam = nextHost.team;
+  broadcastToRoom(room, "battle_host_changed", {
+    roomId: room.roomId,
+    hostPlayerId: room.hostPlayerId,
+    hostTeam: room.hostTeam,
+  });
+}
+
+function buildRejoinPayload(room, member, autoDetected = false) {
+  const prepElapsedMs = room.prepStartedAt
+    ? Math.max(0, Date.now() - room.prepStartedAt)
+    : 0;
+  const prepRemainingSeconds =
+    room.phase === "prep"
+      ? Math.max(1, Math.ceil((PREP_TIMEOUT_MS - prepElapsedMs) / 1000))
+      : 0;
+
+  return {
+    inBattle: true,
+    autoDetected,
+    roomId: room.roomId,
+    matchId: room.matchId,
+    phase: room.phase,
+    playType: room.playType,
+    teamMode: room.teamMode,
+    mapId: room.mapId,
+    customConfig: room.customConfig,
+    yourTeam: member?.team ?? 1,
+    hostPlayerId: room.hostPlayerId,
+    hostTeam: room.hostTeam,
+    prepRemainingSeconds,
+    goSent: Boolean(room.goSent),
+    serverGoTime: room.serverGoTime ?? room.startedAt ?? Date.now(),
+    readyPlayerIds: Array.from(room.readyPlayerIds),
+    players: room.players.map((m) => ({
+      ...m.player,
+      team: m.team,
+      isHost: m.player.id === room.hostPlayerId,
+      loadout: m.loadout,
+      prepPreview:
+        member && m.team === member.team ? (m.prepPreview ?? null) : null,
+    })),
+    lastStateSync: room.lastStateSync ?? null,
+  };
 }
 
 function cleanupBattleRoom(room) {
@@ -83,13 +159,14 @@ function isRateLimited(room, playerId, action) {
 function emitBattleGo(room) {
   if (!room || room.goSent || room.settling) return;
   room.goSent = true;
+  room.serverGoTime = Date.now();
   if (room.loadTimer) {
     clearTimeout(room.loadTimer);
     room.loadTimer = null;
   }
   broadcastToRoom(room, "battle_go", {
     roomId: room.roomId,
-    serverGoTime: Date.now(),
+    serverGoTime: room.serverGoTime,
   });
 }
 
@@ -127,10 +204,12 @@ async function startBattlePhase(roomId) {
   const serializedPlayers = room.players.map((m) => ({
     ...m.player,
     team: m.team,
+    isHost: m.player.id === room.hostPlayerId,
     loadout: m.loadout,
   }));
 
   for (const m of room.players) {
+    if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
     sendToPlayer(m.player.id, "battle_start", {
       roomId: room.roomId,
       matchId: room.matchId,
@@ -139,6 +218,8 @@ async function startBattlePhase(roomId) {
       mapId: room.mapId,
       customConfig: room.customConfig,
       yourTeam: m.team,
+      hostPlayerId: room.hostPlayerId,
+      hostTeam: room.hostTeam,
       serverStartTime: room.startedAt,
       players: serializedPlayers,
     });
@@ -163,11 +244,15 @@ async function settleBattleRoom(
     room.finishTimer = null;
   }
 
+  const mergedLeavers = Array.from(
+    new Set([...(room.leaverPlayerIds || []), ...(leaverPlayerIds || [])]),
+  );
+
   try {
     const settled = await matchRepo.settlePvpMatchInTx({
       matchId: room.matchId,
       winnerTeam,
-      leaverPlayerIds,
+      leaverPlayerIds: mergedLeavers,
       computeOutcomeFn: computeMatchOutcome,
     });
 
@@ -213,9 +298,13 @@ export async function createBattleRoom({
       players,
     });
 
+    const initialHost =
+      players.find((m) => m.team === 1) ?? players[0] ?? null;
+
     const room = {
       loadedPlayerIds: new Set(),
       goSent: false,
+      serverGoTime: null,
       loadTimer: null,
       roomId: match.id,
       matchId: match.id,
@@ -224,15 +313,22 @@ export async function createBattleRoom({
       mapId: match.map_id,
       customConfig,
       phase: "prep",
+      prepStartedAt: Date.now(),
       settling: false,
       seq: 0,
       startedAt: null,
+      hostPlayerId: initialHost?.player.id ?? null,
+      hostTeam: initialHost?.team ?? 1,
+      lastStateSync: null,
       players: players.map((m) => ({
         player: m.player,
         team: m.team,
         loadout: null,
+        prepPreview: null,
       })),
       readyPlayerIds: new Set(),
+      forfeitedPlayerIds: new Set(),
+      leaverPlayerIds: new Set(),
       finishReports: new Map(),
       disconnectTimers: new Map(),
       actionRateMap: new Map(),
@@ -252,6 +348,7 @@ export async function createBattleRoom({
     const playerList = room.players.map((m) => ({
       ...m.player,
       team: m.team,
+      isHost: m.player.id === room.hostPlayerId,
     }));
 
     for (const m of room.players) {
@@ -263,6 +360,8 @@ export async function createBattleRoom({
         mapId: room.mapId,
         customConfig: room.customConfig,
         yourTeam: m.team,
+        hostPlayerId: room.hostPlayerId,
+        hostTeam: room.hostTeam,
         prepTimeoutSeconds: Math.round(PREP_TIMEOUT_MS / 1000),
         players: playerList,
       });
@@ -332,6 +431,41 @@ async function handleMessage(ws, type, payload) {
   const room = roomId ? battleRooms.get(roomId) : null;
 
   switch (type) {
+    case "battle_prep_selection": {
+      if (!room || room.phase !== "prep") return true;
+      if (isRateLimited(room, player.id, "prep_preview")) return true;
+
+      const member = room.players.find((m) => m.player.id === player.id);
+      if (!member) return true;
+
+      const charIds = Array.isArray(payload.characterIds)
+        ? payload.characterIds
+            .map((v) => Number(v))
+            .filter((n) => Number.isInteger(n) && n >= 0 && n <= 20)
+            .slice(0, 5)
+        : [];
+      const itemIds = Array.isArray(payload.itemIds)
+        ? payload.itemIds
+            .filter((s) => typeof s === "string" && s.trim().length > 0)
+            .map((s) => s.trim())
+            .slice(0, 4)
+        : [];
+
+      member.prepPreview = { characterIds: charIds, itemIds };
+
+      for (const m of room.players) {
+        if (m.team !== member.team || m.player.id === player.id) continue;
+        if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
+        sendToPlayer(m.player.id, "battle_prep_selection", {
+          roomId: room.roomId,
+          playerId: player.id,
+          characterIds: charIds,
+          itemIds,
+        });
+      }
+      return true;
+    }
+
     case "battle_loadout_ready": {
       if (!room || room.phase !== "prep") {
         sendToSocket(ws, "error", {
@@ -352,6 +486,10 @@ async function handleMessage(ws, type, payload) {
           itemIds: payload.itemIds,
           consumeItems: room.playType !== "Custom",
         });
+        member.prepPreview = {
+          characterIds: member.loadout.characterIds || [],
+          itemIds: member.loadout.itemIds || [],
+        };
       } catch (err) {
         room.readyPlayerIds.delete(player.id);
         sendToSocket(ws, "error", {
@@ -360,12 +498,22 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      broadcastToRoom(room, "battle_loadout_progress", {
-        roomId: room.roomId,
-        playerId: player.id,
-        readyCount: room.readyPlayerIds.size,
-        totalCount: room.players.length,
-      });
+      for (const m of room.players) {
+        if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
+        const sameTeam = m.team === member.team;
+        sendToPlayer(m.player.id, "battle_loadout_progress", {
+          roomId: room.roomId,
+          playerId: player.id,
+          readyCount: room.readyPlayerIds.size,
+          totalCount: room.players.length,
+          ...(sameTeam
+            ? {
+                characterIds: member.loadout.characterIds || [],
+                itemIds: member.loadout.itemIds || [],
+              }
+            : {}),
+        });
+      }
 
       if (room.readyPlayerIds.size >= room.players.length) {
         await startBattlePhase(room.roomId);
@@ -376,12 +524,20 @@ async function handleMessage(ws, type, payload) {
     case "battle_loaded": {
       if (!room || room.phase !== "playing" || room.settling) return true;
       room.loadedPlayerIds.add(player.id);
+      const activeTotal = room.players.filter(
+        (m) => !room.forfeitedPlayerIds?.has(m.player.id),
+      ).length;
       broadcastToRoom(room, "battle_load_progress", {
         roomId: room.roomId,
         loadedCount: room.loadedPlayerIds.size,
-        totalCount: room.players.length,
+        totalCount: Math.max(1, activeTotal),
       });
-      if (room.loadedPlayerIds.size >= room.players.length) {
+      if (room.goSent) {
+        sendToSocket(ws, "battle_go", {
+          roomId: room.roomId,
+          serverGoTime: room.serverGoTime ?? Date.now(),
+        });
+      } else if (room.loadedPlayerIds.size >= Math.max(1, activeTotal)) {
         emitBattleGo(room);
       }
       return true;
@@ -389,6 +545,7 @@ async function handleMessage(ws, type, payload) {
 
     case "battle_action": {
       if (!room || room.phase !== "playing") return true;
+      if (room.forfeitedPlayerIds?.has(player.id)) return true;
 
       const action = typeof payload.action === "string" ? payload.action : "";
       if (!VALID_ACTIONS.has(action)) return true;
@@ -398,12 +555,25 @@ async function handleMessage(ws, type, payload) {
       const member = room.players.find((m) => m.player.id === player.id);
       if (!member) return true;
 
-      // Chỉ Đội 1 (Host) được phép phát gói đồng bộ chuẩn state_sync / base_hp_sync
+      // Chỉ 1 Host duy nhất (room.hostPlayerId) được phép phát gói state_sync / base_hp_sync
       if (
         (action === "state_sync" || action === "base_hp_sync") &&
-        member.team !== 1
+        player.id !== room.hostPlayerId
       ) {
         return true;
+      }
+
+      const actionData =
+        payload.data && typeof payload.data === "object" ? payload.data : {};
+      const nowMs = Date.now();
+
+      if (action === "state_sync") {
+        room.lastStateSync = {
+          senderId: player.id,
+          senderTeam: member.team,
+          data: actionData,
+          serverTime: nowMs,
+        };
       }
 
       room.seq += 1;
@@ -416,11 +586,8 @@ async function handleMessage(ws, type, payload) {
           senderId: player.id,
           senderTeam: member.team,
           action,
-          data:
-            payload.data && typeof payload.data === "object"
-              ? payload.data
-              : {},
-          serverTime: Date.now(),
+          data: actionData,
+          serverTime: nowMs,
         },
         player.id,
       );
@@ -429,6 +596,7 @@ async function handleMessage(ws, type, payload) {
 
     case "battle_finish_report": {
       if (!room || room.phase !== "playing" || room.settling) return true;
+      if (room.forfeitedPlayerIds?.has(player.id)) return true;
 
       const member = room.players.find((m) => m.player.id === player.id);
       if (!member) return true;
@@ -446,6 +614,9 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
+      const hostReport = room.hostPlayerId
+        ? room.finishReports.get(room.hostPlayerId)
+        : undefined;
       const team1Reports = [];
       const team2Reports = [];
       for (const m of room.players) {
@@ -456,11 +627,9 @@ async function handleMessage(ws, type, payload) {
       }
 
       if (team1Reports.length > 0 && team2Reports.length > 0) {
-        // Nếu 2 đội đồng thuận -> chốt ngay; nếu lệch nhau do độ trễ mạng -> lấy kết quả chuẩn của Đội 1 (Host), KHÔNG biến thành hòa khiến cả 2 cùng thua
+        // Ưu tiên kết quả từ Host duy nhất để 2v2 / 1v1 luôn đồng nhất tuyệt đối
         const agreedWinner =
-          team1Reports[0] === team2Reports[0]
-            ? team1Reports[0]
-            : team1Reports[0];
+          hostReport !== undefined ? hostReport : team1Reports[0];
         await settleBattleRoom(room.roomId, {
           winnerTeam: agreedWinner,
           reason: agreedWinner === null ? "draw" : "completed",
@@ -468,13 +637,18 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      // Nếu Đội 1 (Host) gửi kết quả có tính quyết định (đã sập nhà chợ), ưu tiên chốt sớm sau 1.2s nếu Đội 2 chưa kịp phản hồi
+      // Nếu Host duy nhất báo kết quả quyết định, chốt sớm sau 1.2s nếu bên kia chưa phản hồi
       if (!room.finishTimer) {
-        const waitMs =
-          member.team === 1 && payload.authoritative ? 1200 : FINISH_CONFIRM_MS;
+        const isHostAuth =
+          player.id === room.hostPlayerId && Boolean(payload.authoritative);
+        const waitMs = isHostAuth ? 1200 : FINISH_CONFIRM_MS;
         room.finishTimer = setTimeout(() => {
           const finalWinner =
-            team1Reports.length > 0 ? team1Reports[0] : reportedWinner;
+            room.hostPlayerId && room.finishReports.has(room.hostPlayerId)
+              ? room.finishReports.get(room.hostPlayerId)
+              : team1Reports.length > 0
+                ? team1Reports[0]
+                : reportedWinner;
           settleBattleRoom(room.roomId, {
             winnerTeam: finalWinner,
             reason: finalWinner === null ? "draw" : "completed",
@@ -488,19 +662,66 @@ async function handleMessage(ws, type, payload) {
       if (!room || room.settling) return true;
 
       const member = room.players.find((m) => m.player.id === player.id);
-      if (!member) return true;
+      if (!member || room.forfeitedPlayerIds.has(player.id)) return true;
 
-      const winnerTeam = member.team === 1 ? 2 : 1;
-      await settleBattleRoom(room.roomId, {
-        winnerTeam,
-        leaverPlayerIds: [player.id],
-        reason: "forfeit",
+      room.forfeitedPlayerIds.add(player.id);
+      room.leaverPlayerIds.add(player.id);
+      if (room.disconnectTimers.has(player.id)) {
+        clearTimeout(room.disconnectTimers.get(player.id));
+        room.disconnectTimers.delete(player.id);
+      }
+      if (playerRoomId.get(player.id) === room.roomId) {
+        playerRoomId.delete(player.id);
+      }
+
+      const remainingTeammates = room.players.filter(
+        (m) =>
+          m.team === member.team &&
+          m.player.id !== player.id &&
+          !room.forfeitedPlayerIds.has(m.player.id) &&
+          isPlayerOnline(m.player.id),
+      );
+
+      if (remainingTeammates.length === 0) {
+        const winnerTeam = member.team === 1 ? 2 : 1;
+        await settleBattleRoom(room.roomId, {
+          winnerTeam,
+          reason: "forfeit",
+        });
+        return true;
+      }
+
+      // Trong 2v2: 1 người rời trận không làm đồng đội thua ngay — đồng đội tiếp tục chiến đấu
+      sendToSocket(ws, "battle_ended", {
+        roomId: room.roomId,
+        matchId: room.matchId,
+        playType: room.playType,
+        team: member.team,
+        winnerTeam: member.team === 1 ? 2 : 1,
+        result: "left",
+        reason: "forfeit_self",
+        message: "Bạn đã rời trận đấu. Đồng đội của bạn vẫn đang tiếp tục chiến đấu!",
       });
+
+      broadcastToRoom(
+        room,
+        "battle_player_forfeited",
+        {
+          roomId: room.roomId,
+          playerId: player.id,
+          displayName: member.player.displayName,
+          team: member.team,
+          reason: "forfeit",
+        },
+        player.id,
+      );
+
+      ensureActiveHost(room);
       return true;
     }
 
     case "battle_rejoin": {
-      if (!room) {
+      if (!room || room.settling || room.forfeitedPlayerIds?.has(player.id)) {
         sendToSocket(ws, "battle_rejoin_result", { inBattle: false });
         return true;
       }
@@ -510,6 +731,7 @@ async function handleMessage(ws, type, payload) {
         clearTimeout(pendingTimer);
         room.disconnectTimers.delete(player.id);
       }
+      room.leaverPlayerIds?.delete(player.id);
 
       const member = room.players.find((m) => m.player.id === player.id);
       broadcastToRoom(
@@ -519,21 +741,11 @@ async function handleMessage(ws, type, payload) {
         player.id,
       );
 
-      sendToSocket(ws, "battle_rejoin_result", {
-        inBattle: true,
-        roomId: room.roomId,
-        matchId: room.matchId,
-        phase: room.phase,
-        playType: room.playType,
-        teamMode: room.teamMode,
-        mapId: room.mapId,
-        yourTeam: member?.team ?? 1,
-        players: room.players.map((m) => ({
-          ...m.player,
-          team: m.team,
-          loadout: m.loadout,
-        })),
-      });
+      sendToSocket(
+        ws,
+        "battle_rejoin_result",
+        buildRejoinPayload(room, member, false),
+      );
       return true;
     }
 
@@ -542,10 +754,39 @@ async function handleMessage(ws, type, payload) {
   }
 }
 
+function handleConnect(playerId, ws) {
+  const roomId = playerRoomId.get(playerId);
+  const room = roomId ? battleRooms.get(roomId) : null;
+  if (!room || room.settling || room.forfeitedPlayerIds?.has(playerId)) return;
+
+  const pendingTimer = room.disconnectTimers.get(playerId);
+  if (pendingTimer) {
+    clearTimeout(pendingTimer);
+    room.disconnectTimers.delete(playerId);
+  }
+  room.leaverPlayerIds?.delete(playerId);
+
+  const member = room.players.find((m) => m.player.id === playerId);
+  if (!member) return;
+
+  broadcastToRoom(
+    room,
+    "battle_player_reconnected",
+    { roomId: room.roomId, playerId },
+    playerId,
+  );
+
+  sendToSocket(
+    ws,
+    "battle_rejoin_result",
+    buildRejoinPayload(room, member, true),
+  );
+}
+
 function handleDisconnect(playerId) {
   const roomId = playerRoomId.get(playerId);
   const room = roomId ? battleRooms.get(roomId) : null;
-  if (!room || room.settling) return;
+  if (!room || room.settling || room.forfeitedPlayerIds?.has(playerId)) return;
 
   broadcastToRoom(
     room,
@@ -571,11 +812,13 @@ function handleDisconnect(playerId) {
     if (!member) return;
 
     const teammates = room.players.filter((m) => m.team === member.team);
-    const anyTeammateOnline = teammates.some((m) =>
-      isPlayerOnline(m.player.id),
+    const anyTeammateActive = teammates.some(
+      (m) =>
+        !room.forfeitedPlayerIds?.has(m.player.id) &&
+        isPlayerOnline(m.player.id),
     );
 
-    if (!anyTeammateOnline) {
+    if (!anyTeammateActive) {
       const winnerTeam = member.team === 1 ? 2 : 1;
       const offlineIds = teammates
         .filter((m) => !isPlayerOnline(m.player.id))
@@ -586,6 +829,21 @@ function handleDisconnect(playerId) {
         leaverPlayerIds: offlineIds,
         reason: "disconnect",
       });
+    } else {
+      room.leaverPlayerIds.add(playerId);
+      broadcastToRoom(
+        room,
+        "battle_player_forfeited",
+        {
+          roomId: room.roomId,
+          playerId,
+          displayName: member.player.displayName,
+          team: member.team,
+          reason: "disconnect",
+        },
+        playerId,
+      );
+      ensureActiveHost(room);
     }
   }, DISCONNECT_GRACE_MS);
 
@@ -594,5 +852,6 @@ function handleDisconnect(playerId) {
 
 export function initBattleRooms() {
   registerMessageHandler(handleMessage);
+  registerConnectHandler(handleConnect);
   registerDisconnectHandler(handleDisconnect);
 }
