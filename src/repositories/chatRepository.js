@@ -1,4 +1,7 @@
 import prisma from "../config/db.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
+
+const STICKER_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const PEER_PLAYER_SELECT = {
   id: true,
@@ -422,11 +425,19 @@ export async function updateMemberPreferences({
   });
 }
 
-export function findStickerById(stickerId) {
-  return prisma.stickers.findUnique({
-    where: { id: stickerId },
-    select: { id: true, pack_id: true },
-  });
+export async function findStickerById(stickerId) {
+  if (!stickerId) return null;
+  const stickerMap = await getOrSetCache(
+    "catalog:stickers_map",
+    STICKER_CACHE_TTL_MS,
+    async () => {
+      const rows = await prisma.stickers.findMany({
+        select: { id: true, pack_id: true },
+      });
+      return new Map(rows.map((r) => [r.id, r]));
+    },
+  );
+  return stickerMap.get(stickerId) ?? null;
 }
 
 export function findChatMessageById(messageId) {

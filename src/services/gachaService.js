@@ -99,13 +99,29 @@ export async function buyGachaTickets({
 
   const totalCost = unitPrice * quantity;
 
-  return gachaRepo.buyGachaTicketsInTx({
-    playerId,
-    currency,
-    quantity,
-    totalCost,
-    idempotencyKey,
-  });
+  try {
+    return await gachaRepo.buyGachaTicketsInTx({
+      playerId,
+      currency,
+      quantity,
+      totalCost,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx =
+        await economyRepo.findTransactionByIdempotencyKey(idempotencyKey);
+      if (existingTx && existingTx.player_id === playerId) {
+        return {
+          alreadyProcessed: true,
+          quantity: Number(existingTx.ref_id),
+          transactionId: existingTx.id.toString(),
+          balanceAfter: Number(existingTx.balance_after),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 function pickWeightedReward(pool) {
@@ -162,21 +178,36 @@ export async function pullGacha({ playerId, count, idempotencyKey = null }) {
     throw new AppError("Banner quay thưởng hiện chưa sẵn sàng!", 404);
   }
 
-  return gachaRepo.executeGachaPullInTx({
-    playerId,
-    bannerId: banner.id,
-    count,
-    rollBatchFn: (currentPity) =>
-      rollBatchRewards({
-        currentPity,
-        pityMax: banner.pity_max,
-        rewards: banner.gacha_rewards,
-        count,
-      }),
-    duplicateCharacterCoins: DUPLICATE_CHARACTER_COINS,
-    duplicateSkinCoins: DUPLICATE_SKIN_COINS,
-    idempotencyKey,
-  });
+  try {
+    return await gachaRepo.executeGachaPullInTx({
+      playerId,
+      bannerId: banner.id,
+      count,
+      rollBatchFn: (currentPity) =>
+        rollBatchRewards({
+          currentPity,
+          pityMax: banner.pity_max,
+          rewards: banner.gacha_rewards,
+          count,
+        }),
+      duplicateCharacterCoins: DUPLICATE_CHARACTER_COINS,
+      duplicateSkinCoins: DUPLICATE_SKIN_COINS,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx =
+        await economyRepo.findTransactionByIdempotencyKey(idempotencyKey);
+      if (existingTx && existingTx.player_id === playerId) {
+        return {
+          alreadyProcessed: true,
+          batchId: existingTx.ref_id,
+          transactionId: existingTx.id.toString(),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function claimGachaMilestone({ playerId, pullsRequired }) {

@@ -1,6 +1,17 @@
 import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
+
+const RANK_TIERS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function findCachedRankTiers() {
+  return getOrSetCache("catalog:rank_tiers", RANK_TIERS_CACHE_TTL_MS, () =>
+    prisma.rank_tiers.findMany({
+      orderBy: { min_rp: "asc" },
+    }),
+  );
+}
 
 export function findMatchStartPrerequisites({
   playerId,
@@ -181,9 +192,7 @@ export function finishMatchInTx({
             total_wins: true,
           },
         }),
-        tx.rank_tiers.findMany({
-          orderBy: { min_rp: "asc" },
-        }),
+        findCachedRankTiers(),
       ]);
 
       const outcome = computeOutcomeFn({
@@ -528,9 +537,7 @@ export function settlePvpMatchInTx({
             },
           },
         }),
-        tx.rank_tiers.findMany({
-          orderBy: { min_rp: "asc" },
-        }),
+        findCachedRankTiers(),
       ]);
 
       const MIN_REWARD_DURATION_MS = 15 * 1000;
