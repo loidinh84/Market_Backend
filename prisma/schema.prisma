@@ -47,6 +47,7 @@ model chat_conversations {
   conversation_members                        conversation_members[]
 
   @@unique([dm_low, dm_high])
+  @@index([kind], map: "chat_conversations_kind_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -224,6 +225,7 @@ model market_listings {
   players_market_listings_seller_idToplayers   players   @relation("market_listings_seller_idToplayers", fields: [seller_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([seller_id, created_at(sort: Desc)], map: "market_seller_idx")
+  @@index([status, created_at(sort: Desc)], map: "market_listings_status_created_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -263,6 +265,7 @@ model matches {
   seasons            seasons?             @relation(fields: [season_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([started_at(sort: Desc)], map: "matches_started_idx")
+  @@index([ended_at, started_at], map: "matches_open_idx")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -411,6 +414,9 @@ model refresh_tokens {
   expires_at  DateTime  @db.Timestamptz(6)
   revoked_at  DateTime? @db.Timestamptz(6)
   users       users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "refresh_tokens_user_idx")
+  @@index([expires_at], map: "refresh_tokens_expires_idx")
 }
 
 model season_reward_claims {
@@ -501,4 +507,6 @@ model users {
   last_login_at             DateTime?        @db.Timestamptz(6)
   players                   players?
   refresh_tokens            refresh_tokens[]
+
+  @@index([status], map: "users_status_idx")
 }

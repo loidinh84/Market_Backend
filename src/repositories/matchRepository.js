@@ -1,6 +1,17 @@
 import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
+
+const RANK_TIERS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function findCachedRankTiers() {
+  return getOrSetCache("catalog:rank_tiers", RANK_TIERS_CACHE_TTL_MS, () =>
+    prisma.rank_tiers.findMany({
+      orderBy: { min_rp: "asc" },
+    }),
+  );
+}
 
 export function findMatchStartPrerequisites({
   playerId,
@@ -126,6 +137,13 @@ export function finishMatchInTx({
       }
 
       const match = participant.matches;
+      if (match.play_type !== "Bot") {
+        throw new AppError(
+          "Trận đấu đã kết thúc!",
+          403,
+        );
+      }
+
       const endedAt = new Date();
       const MIN_REWARD_DURATION_MS = 15 * 1000;
       const durationMs = endedAt.getTime() - match.started_at.getTime();
@@ -174,9 +192,7 @@ export function finishMatchInTx({
             total_wins: true,
           },
         }),
-        tx.rank_tiers.findMany({
-          orderBy: { min_rp: "asc" },
-        }),
+        findCachedRankTiers(),
       ]);
 
       const outcome = computeOutcomeFn({
@@ -285,6 +301,23 @@ export async function findPlayerMatchHistory({
           include: {
             maps: {
               select: { id: true, name: true },
+            },
+            match_participants: {
+              select: {
+                player_id: true,
+                team: true,
+                result: true,
+                players: {
+                  select: {
+                    id: true,
+                    player_code: true,
+                    display_name: true,
+                    avatar_style_index: true,
+                    level: true,
+                    rank_tier: true,
+                  },
+                },
+              },
             },
           },
         },
@@ -504,9 +537,7 @@ export function settlePvpMatchInTx({
             },
           },
         }),
-        tx.rank_tiers.findMany({
-          orderBy: { min_rp: "asc" },
-        }),
+        findCachedRankTiers(),
       ]);
 
       const MIN_REWARD_DURATION_MS = 15 * 1000;

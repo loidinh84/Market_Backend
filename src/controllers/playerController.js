@@ -5,8 +5,24 @@ const renameSchema = z.object({
   displayName: z
     .string()
     .trim()
-    .min(2, "Tên hiện thị quá ngắn!")
+    .min(2, "Tên hiển thị quá ngắn!")
     .max(24, "Tên hiển thị quá dài!"),
+});
+
+const updateAvatarSchema = z.object({
+  avatarStyleIndex: z
+    .number()
+    .int()
+    .min(0, "Ảnh đại diện không hợp lệ!")
+    .max(19, "Ảnh đại diện không hợp lệ!"),
+});
+
+const giftcodeSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, "Vui lòng nhập mã quà tặng!")
+    .max(32, "Mã quà tặng không hợp lệ!"),
 });
 
 const selectCharacterSchema = z.object({
@@ -37,6 +53,22 @@ export async function rename(req, res) {
   const data = await playerService.renamePlayer(req.user.id, displayName);
 
   res.status(200).json({ success: true, data });
+}
+
+export async function updateAvatar(req, res) {
+  const { avatarStyleIndex } = updateAvatarSchema.parse(req.body);
+
+  const data = await playerService.updateAvatar(req.user.id, avatarStyleIndex);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function redeemGiftcode(req, res) {
+  const { code } = giftcodeSchema.parse(req.body);
+
+  const data = await playerService.redeemGiftcode(req.user.id, code);
+
+  res.status(200).json({ success: true, message: data.message, data });
 }
 
 export async function selectCharacter(req, res) {

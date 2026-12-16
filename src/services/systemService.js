@@ -1,11 +1,22 @@
 import * as systemRepo from "../repositories/systemRepository.js";
+import {
+  isGoogleBrowserOAuthEnabled,
+  isGoogleIdTokenAuthEnabled,
+} from "../utils/googleAuth.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
+
+const BOOTSTRAP_CACHE_TTL_MS = 60 * 1000;
 
 export async function getBootstrap() {
-  const raw = await systemRepo.getBootstrapData();
+  const raw = await getOrSetCache("bootstrap:raw", BOOTSTRAP_CACHE_TTL_MS, () =>
+    systemRepo.getBootstrapData(),
+  );
 
   const config = Object.fromEntries(
     raw.configs.map((row) => [row.key, row.value]),
   );
+  config.google_auth_enabled = isGoogleBrowserOAuthEnabled();
+  config.google_id_token_enabled = isGoogleIdTokenAuthEnabled();
 
   return {
     serverTime: new Date().toISOString(),

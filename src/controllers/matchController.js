@@ -2,7 +2,7 @@ import { z } from "zod";
 import * as matchService from "../services/matchService.js";
 
 const startMatchSchema = z.object({
-  playType: z.enum(["Normal", "Ranked", "Bot", "Custom"]).default("Normal"),
+  playType: z.enum(["Normal", "Ranked", "Bot", "Custom"]).default("Bot"),
   teamMode: z.enum(["1v1", "2v2"]).default("1v1"),
   mapId: z.string().trim().min(1, "Vui lòng chọn địa hình!"),
   botDifficulty: z.enum(["Easy", "Medium", "Hard"]).optional(),
