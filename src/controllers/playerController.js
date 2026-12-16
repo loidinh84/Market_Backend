@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as playerService from "../services/playerService.js";
+import * as pushNotificationService from "../services/pushNotificationService.js";
 
 const renameSchema = z.object({
   displayName: z
@@ -39,6 +40,30 @@ const matchPreferencesSchema = z.object({
 
 const equipSkinSchema = z.object({
   skinId: z.string().trim().min(1, "Vui lòng chọn trang phục!"),
+});
+
+const registerDeviceTokenSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(20, "Device token không hợp lệ!")
+    .max(512, "Device token quá dài!"),
+  platform: z.enum(["android", "ios"]).default("android"),
+  pushEnabled: z.boolean().optional().default(true),
+});
+
+const unregisterDeviceTokenSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(20, "Device token không hợp lệ!")
+    .max(512, "Device token quá dài!"),
+});
+
+const notificationSettingsSchema = z.object({
+  pushEnabled: z.boolean(),
+  token: z.string().trim().min(20).max(512).optional(),
+  platform: z.enum(["android", "ios"]).optional().default("android"),
 });
 
 export async function getProfile(req, res) {
@@ -103,6 +128,46 @@ export async function setInitialName(req, res) {
 
 export async function claimDailyLogin(req, res) {
   const data = await playerService.claimDailyLogin(req.user.id);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function registerDeviceToken(req, res) {
+  const body = registerDeviceTokenSchema.parse(req.body);
+  const data = await pushNotificationService.registerDeviceToken({
+    playerId: req.user.id,
+    token: body.token,
+    platform: body.platform,
+    pushEnabled: body.pushEnabled,
+  });
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function unregisterDeviceToken(req, res) {
+  const rawToken =
+    typeof req.body?.token === "string"
+      ? req.body.token
+      : typeof req.query?.token === "string"
+        ? req.query.token
+        : "";
+  const { token } = unregisterDeviceTokenSchema.parse({ token: rawToken });
+  const data = await pushNotificationService.unregisterDeviceToken({
+    playerId: req.user.id,
+    token,
+  });
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function updateNotificationSettings(req, res) {
+  const body = notificationSettingsSchema.parse(req.body);
+  const data = await pushNotificationService.updateNotificationSettings({
+    playerId: req.user.id,
+    pushEnabled: body.pushEnabled,
+    token: body.token ?? null,
+    platform: body.platform,
+  });
 
   res.status(200).json({ success: true, data });
 }

@@ -2,6 +2,7 @@ import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
+import { notifyFriendRequestReceived } from "./pushNotificationService.js";
 
 function formatPeer(p) {
   const online = isPlayerOnline(p.id);
@@ -156,6 +157,13 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
       fromDisplayName: sender?.display_name ?? "Người chơi",
       fromPlayerCode: sender?.player_code ?? "",
     });
+    void notifyFriendRequestReceived({
+      recipientPlayerId: targetPlayerId,
+      senderName: sender?.display_name ?? "Người chơi",
+      senderPlayerId: playerId,
+    }).catch((err) => {
+      console.warn("[FCM] Lỗi gửi push friend_request:", err?.message || err);
+    });
     return {
       targetPlayerId,
       status: reopened.status,
@@ -173,6 +181,13 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     fromPlayerId: playerId,
     fromDisplayName: sender?.display_name ?? "Người chơi",
     fromPlayerCode: sender?.player_code ?? "",
+  });
+  void notifyFriendRequestReceived({
+    recipientPlayerId: targetPlayerId,
+    senderName: sender?.display_name ?? "Người chơi",
+    senderPlayerId: playerId,
+  }).catch((err) => {
+    console.warn("[FCM] Lỗi gửi push friend_request:", err?.message || err);
   });
 
   return {
