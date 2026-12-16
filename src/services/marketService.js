@@ -1,6 +1,7 @@
 import { AppError } from "../utils/appError.js";
 import * as marketRepo from "../repositories/marketRepository.js";
 import { sendToPlayer } from "../realtime/wsServer.js";
+import { notifyMarketListingSold } from "./pushNotificationService.js";
 
 function formatListing(row, viewerPlayerId) {
   return {
@@ -110,6 +111,16 @@ export async function buyListing({ listingId, buyerId }) {
       soldAsset: result.received,
       earnedAsset: result.paid,
       sellerBalance: result.sellerBalance,
+    });
+
+    // Đẩy thông báo Android nếu người bán đang offline (non-blocking)
+    void notifyMarketListingSold({
+      sellerPlayerId: result.sellerId,
+      buyerName: result.buyerName,
+      earnedAsset: result.paid,
+      listingId: result.listingId,
+    }).catch((err) => {
+      console.warn("[FCM] Lỗi gửi push market_sold:", err?.message || err);
     });
   }
 
