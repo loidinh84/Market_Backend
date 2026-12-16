@@ -4,6 +4,72 @@ import { validateDisplayName } from "../utils/chatModeration.js";
 import { syncOnlinePlayerProfile } from "../realtime/wsServer.js";
 
 const RANK_REQUIRED_LEVEL = 10;
+const DAILY_LOGIN_PREFIX = "daily_login_day_";
+const DAILY_LOGIN_TOTAL_DAYS = 14;
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+const DAILY_LOGIN_REWARDS = [
+  { day: 1,  coins: 200,  rau: 0,   gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 2,  coins: 0,    rau: 0,   gachaTickets: 0, itemId: "item_tra_da",   itemAmount: 2 },
+  { day: 3,  coins: 0,    rau: 30,  gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 4,  coins: 400,  rau: 0,   gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 5,  coins: 0,    rau: 0,   gachaTickets: 0, itemId: "item_nuoc_mia", itemAmount: 2 },
+  { day: 6,  coins: 0,    rau: 0,   gachaTickets: 1, itemId: null,            itemAmount: 0 },
+  { day: 7,  coins: 500,  rau: 0,   gachaTickets: 0, itemId: "gift_loc_cho",  itemAmount: 1 },
+  { day: 8,  coins: 600,  rau: 0,   gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 9,  coins: 0,    rau: 60,  gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 10, coins: 0,    rau: 0,   gachaTickets: 0, itemId: "item_bua_x2",   itemAmount: 2 },
+  { day: 11, coins: 900,  rau: 0,   gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 12, coins: 0,    rau: 0,   gachaTickets: 2, itemId: null,            itemAmount: 0 },
+  { day: 13, coins: 0,    rau: 120, gachaTickets: 0, itemId: null,            itemAmount: 0 },
+  { day: 14, coins: 2000, rau: 0,   gachaTickets: 3, itemId: "gift_loc_cho",  itemAmount: 2 },
+];
+
+function toVnDateKey(date) {
+  const d = new Date(date.getTime() + VN_OFFSET_MS);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function buildDailyLoginState(claims = [], now = new Date()) {
+  const dailyClaims = claims.filter(
+    (c) =>
+      typeof c.claim_key === "string" &&
+      c.claim_key.startsWith(DAILY_LOGIN_PREFIX),
+  );
+  const claimedDays = Math.min(DAILY_LOGIN_TOTAL_DAYS, dailyClaims.length);
+
+  let latestClaimDate = null;
+  for (const c of dailyClaims) {
+    if (c.claimed_at) {
+      const dt = new Date(c.claimed_at);
+      if (!latestClaimDate || dt > latestClaimDate) {
+        latestClaimDate = dt;
+      }
+    }
+  }
+
+  const todayKey = toVnDateKey(now);
+  const lastClaimDateKey = latestClaimDate
+    ? toVnDateKey(latestClaimDate)
+    : null;
+  const claimedToday = lastClaimDateKey === todayKey;
+  const canClaimToday = claimedDays < DAILY_LOGIN_TOTAL_DAYS && !claimedToday;
+  const nextDay =
+    claimedDays < DAILY_LOGIN_TOTAL_DAYS
+      ? claimedDays + 1
+      : DAILY_LOGIN_TOTAL_DAYS;
+
+  return {
+    claimedDays,
+    totalDays: DAILY_LOGIN_TOTAL_DAYS,
+    canClaimToday,
+    nextDay,
+    lastClaimDate: lastClaimDateKey,
+  };
+}
 
 const DEFAULT_GIFTCODES = {
   CHOXUAN2026: { coins: 2000, rau: 0, gachaTickets: 0, active: true },
@@ -77,6 +143,14 @@ export async function getProfile(playerId) {
       : null,
 
     oneTimeClaims: player.player_one_time_claims.map((c) => c.claim_key),
+    needsInitialNameSetup:
+      player.player_one_time_claims.some(
+        (c) => c.claim_key === "onboarding_name_pending",
+      ) &&
+      !player.player_one_time_claims.some(
+        (c) => c.claim_key === "onboarding_name_set",
+      ),
+    dailyLogin: buildDailyLoginState(player.player_one_time_claims),
     seasonRewardClaims: player.season_reward_claims.map((c) => ({
       seasonId: c.season_id,
       tier: c.tier,
@@ -230,4 +304,38 @@ export async function redeemGiftcode(playerId, rawCode) {
     ...result,
     message: `Nhận quà thành công: ${parts.join(" & ")}!`,
   };
+}
+
+export async function setInitialName(playerId, newDisplayName) {
+  const nameCheck = await validateDisplayName(newDisplayName);
+  if (!nameCheck.ok) {
+    throw new AppError(nameCheck.warningMessage, 400);
+  }
+  const cleanName = nameCheck.cleaned;
+
+  const current = await playerRepo.findPlayerSummaryById(playerId);
+  if (!current) {
+    throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
+  }
+
+  const result = await playerRepo.setInitialDisplayNameInTx(
+    playerId,
+    cleanName,
+  );
+  if (!result) {
+    throw new AppError("Bạn đã hoàn tất đặt tên lần đầu rồi!", 400);
+  }
+
+  syncOnlinePlayerProfile(playerId, { displayName: result.displayName });
+  return result;
+}
+
+export async function claimDailyLogin(playerId) {
+  return playerRepo.claimDailyLoginRewardInTx({
+    playerId,
+    prefix: DAILY_LOGIN_PREFIX,
+    totalDays: DAILY_LOGIN_TOTAL_DAYS,
+    rewardsTable: DAILY_LOGIN_REWARDS,
+    buildStateFn: buildDailyLoginState,
+  });
 }
