@@ -5,7 +5,7 @@ import * as authService from "../services/authenService.js";
 
 const router = Router();
 const APP_NAME = "Clash Of Turf";
-const CONTACT_EMAIL = "dinhhoangloibt@gmail.com";
+const CONTACT_EMAIL = process.env.CONTACT_EMAIL || "dinhhoangloibt@gmail.com";
 
 function escapeHtml(text) {
   return String(text ?? "")
@@ -24,11 +24,12 @@ function renderPage(title, bodyHtml) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)} — ${APP_NAME}</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #f6f4ef; color: #241c14; margin: 0; padding: 24px 16px; line-height: 1.6; }
-    .card { max-width: 760px; margin: 0 auto; background: #ffffff; border: 1px solid #e4dccb; border-radius: 16px; padding: 28px; box-shadow: 0 6px 24px rgba(0,0,0,0.06); }
-    h1 { margin-top: 0; color: #165c42; font-size: 1.75rem; }
-    h2 { color: #2a4d3e; font-size: 1.15rem; margin-top: 24px; border-bottom: 1px solid #eee7d8; padding-bottom: 6px; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #f6f4ef; color: #241c14; margin: 0; padding: 24px 16px; line-height: 1.65; }
+    .card { max-width: 780px; margin: 0 auto; background: #ffffff; border: 1px solid #e4dccb; border-radius: 16px; padding: 28px; box-shadow: 0 6px 24px rgba(0,0,0,0.06); }
+    h1 { margin-top: 0; color: #165c42; font-size: 1.7rem; }
+    h2 { color: #2a4d3e; font-size: 1.12rem; margin-top: 24px; border-bottom: 1px solid #eee7d8; padding-bottom: 6px; }
     ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
     .note { background: #fff8e6; border-left: 4px solid #e0a122; padding: 12px 16px; border-radius: 8px; margin: 16px 0; }
     .alert-ok { background: #e8f8ef; border-left: 4px solid #1e8e5a; padding: 12px 16px; border-radius: 8px; margin: 16px 0; color: #125436; }
     .alert-err { background: #fdecec; border-left: 4px solid #c93030; padding: 12px 16px; border-radius: 8px; margin: 16px 0; color: #7f1919; }
@@ -38,14 +39,14 @@ function renderPage(title, bodyHtml) {
     button { margin-top: 20px; background: #c93030; color: #fff; border: none; border-radius: 10px; padding: 12px 22px; font-size: 1rem; font-weight: 700; cursor: pointer; }
     button:hover { background: #a82424; }
     a { color: #165c42; font-weight: 600; }
-    .footer { margin-top: 28px; font-size: 0.88rem; color: #6e6459; }
+    .footer { margin-top: 28px; padding-top: 16px; border-top: 1px solid #eee7d8; font-size: 0.88rem; color: #6e6459; }
   </style>
 </head>
 <body>
   <div class="card">
     ${bodyHtml}
     <div class="footer">
-      ${APP_NAME} · <a href="/privacy">Chính sách quyền riêng tư</a> · <a href="/delete-account">Xóa tài khoản</a>
+      ${APP_NAME} · <a href="/privacy">Chính sách quyền riêng tư</a> · <a href="/terms">Điều khoản &amp; Quy tắc cộng đồng</a> · <a href="/delete-account">Xóa tài khoản</a>
     </div>
   </div>
 </body>
@@ -60,29 +61,75 @@ router.get("/privacy", (_req, res) => {
       <h1>Chính sách quyền riêng tư — ${APP_NAME}</h1>
       <p><strong>Cập nhật lần cuối:</strong> 2026</p>
 
+      <div class="note">
+        <strong>Cam kết minh bạch:</strong> ${APP_NAME} là trò chơi giải trí <strong>miễn phí 100%</strong>, <strong>không</strong> tích hợp nạp tiền / mua hàng trong ứng dụng (In-App Purchase) và <strong>không</strong> hiển thị quảng cáo bên thứ ba (No Ads / No Advertising SDK). Mọi tài nguyên ảo trong game (Vàng, Rau sạch, Vé rương, Vật phẩm) chỉ thu thập qua quá trình chơi và <strong>không có giá trị quy đổi ra tiền mặt hoặc tài sản ngoài đời thực</strong>.
+      </div>
+
       <h2>1. Dữ liệu chúng tôi thu thập</h2>
       <ul>
-        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập, thông tin liên kết tài khoản (nếu có) và tên hiển thị trong game.</li>
-        <li><strong>Dữ liệu tiến trình chơi:</strong> Hồ sơ người chơi, cấp độ, thứ hạng, vật phẩm/tài nguyên sở hữu, danh sách bạn bè và lịch sử trận đấu.</li>
-        <li><strong>Tin nhắn cộng đồng & kiểm duyệt an toàn:</strong> Tin nhắn bạn gửi trong kênh Thế Giới, Tổ Đội và trò chuyện với bạn bè sẽ được lưu lại, tự động lọc/chặn ngôn từ vi phạm (cá cược, lừa đảo, liên kết ngoài, ngôn từ thô tục) và phục vụ xử lý báo cáo vi phạm / chặn người dùng.</li>
-        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ điện thoại, ảnh/video cá nhân, micro hay thông tin thẻ ngân hàng/thanh toán.</li>
+        <li><strong>Thông tin tài khoản:</strong> Tên đăng nhập, mật khẩu (được băm mã hóa an toàn), mã người chơi, tên hiển thị trong game và mã định danh Google cơ bản (chỉ khi bạn chọn Đăng nhập bằng Google).</li>
+        <li><strong>Dữ liệu tiến trình chơi:</strong> Hồ sơ người chơi, cấp độ, hạng mùa giải, nhân vật/trang phục/vật phẩm ảo sở hữu, danh sách bạn bè và lịch sử trận đấu.</li>
+        <li><strong>Tin nhắn cộng đồng &amp; kiểm duyệt an toàn (UGC):</strong> Tin nhắn gửi trong kênh Thế Giới, Tổ Đội và Bạn bè được lưu trữ để hiển thị, tự động lọc ngôn từ vi phạm (lừa đảo, cá cược, liên kết độc hại, xúc phạm) và xử lý báo cáo vi phạm / chặn người dùng.</li>
+        <li><strong>Dữ liệu chúng tôi KHÔNG thu thập:</strong> Vị trí GPS, danh bạ điện thoại, ảnh/video/tệp trên thiết bị, micro, camera, mã quảng cáo (Advertising ID) hoặc bất kỳ thông tin thẻ ngân hàng/thanh toán nào.</li>
       </ul>
 
-      <h2>2. Mục đích sử dụng</h2>
+      <h2>2. Mục đích sử dụng dữ liệu</h2>
       <ul>
-        <li>Lưu trữ tiến trình tài khoản để bạn có thể đăng nhập lại sau khi gỡ hoặc đổi thiết bị.</li>
-        <li>Ghép trận trực tuyến, hiển thị bảng xếp hạng mùa giải, kết bạn, trò chuyện có kiểm duyệt ngôn ngữ và trao đổi vật phẩm trong Chợ phiên.</li>
-        <li>Bảo mật tài khoản, phòng chống gian lận, ngăn chặn hành vi quấy rối/spam.</li>
+        <li>Duy trì tài khoản và đồng bộ tiến trình chơi giữa các phiên đăng nhập.</li>
+        <li>Vận hành ghép trận PvP/Bot, bảng xếp hạng mùa giải, kết bạn, trò chuyện có kiểm duyệt và trao đổi vật phẩm ảo tại Chợ Phiên.</li>
+        <li>Bảo vệ cộng đồng người chơi, ngăn chặn gian lận, spam và hành vi quấy rối.</li>
       </ul>
 
-      <h2>3. Chia sẻ dữ liệu & Bảo mật</h2>
-      <p>Chúng tôi <strong>không bán</strong> và không chia sẻ dữ liệu cá nhân cho bên thứ ba phục vụ quảng cáo. Mọi kết nối giữa ứng dụng và máy chủ đều được mã hóa.</p>
+      <h2>3. Chia sẻ dữ liệu &amp; Bảo mật</h2>
+      <p>Chúng tôi <strong>không bán</strong>, không cho thuê và không chia sẻ dữ liệu cá nhân cho bên thứ ba phục vụ quảng cáo hay tiếp thị. Toàn bộ kết nối giữa ứng dụng và máy chủ đều được mã hóa trong quá trình truyền tải (HTTPS/WSS).</p>
 
-      <h2>4. Quyền xóa tài khoản</h2>
-      <p>Bạn có thể xóa vĩnh viễn tài khoản bất cứ lúc nào trực tiếp trong ứng dụng (<em>Cài đặt → Xóa tài khoản</em>) hoặc trực tuyến tại trang <a href="/delete-account">Yêu cầu xóa tài khoản</a>.</p>
+      <h2>4. Độ tuổi người chơi (Từ 13 tuổi trở lên)</h2>
+      <p>${APP_NAME} dành cho người chơi từ <strong>13 tuổi trở lên</strong>. Chúng tôi không cố ý thu thập dữ liệu cá nhân của trẻ em dưới 13 tuổi. Nếu bạn là phụ huynh/người giám hộ phát hiện trẻ dưới 13 tuổi tạo tài khoản, vui lòng liên hệ <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a> để chúng tôi xóa dữ liệu ngay lập tức.</p>
 
-      <h2>5. Liên hệ</h2>
-      <p>Mọi thắc mắc về quyền riêng tư vui lòng liên hệ: <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a>.</p>
+      <h2>5. Lưu trữ &amp; Quyền xóa tài khoản</h2>
+      <p>Dữ liệu chỉ được lưu giữ khi tài khoản còn hoạt động. Bạn có thể tự xóa vĩnh viễn tài khoản và toàn bộ dữ liệu cá nhân bất cứ lúc nào trực tiếp trong game (<em>Cài đặt → Xóa tài khoản</em>) hoặc trực tuyến tại trang <a href="/delete-account">Yêu cầu xóa tài khoản</a>.</p>
+
+      <h2>6. Liên hệ</h2>
+      <p>Mọi câu hỏi về quyền riêng tư hoặc khiếu nại nội dung vui lòng liên hệ: <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a>.</p>
+      `,
+    ),
+  );
+});
+
+router.get("/terms", (_req, res) => {
+  res.type("html").send(
+    renderPage(
+      "Điều khoản sử dụng & Quy tắc cộng đồng",
+      `
+      <h1>Điều khoản sử dụng &amp; Quy tắc cộng đồng — ${APP_NAME}</h1>
+      <p><strong>Cập nhật lần cuối:</strong> 2026</p>
+
+      <h2>1. Chấp nhận điều khoản &amp; Độ tuổi</h2>
+      <p>Khi tạo tài khoản và chơi ${APP_NAME}, bạn xác nhận mình đủ <strong>13 tuổi trở lên</strong> và đồng ý tuân thủ các quy tắc cộng đồng dưới đây để giữ môi trường giải trí lành mạnh.</p>
+
+      <h2>2. Trò chơi miễn phí &amp; Tài nguyên ảo</h2>
+      <ul>
+        <li>${APP_NAME} hoàn toàn miễn phí, không yêu cầu nạp tiền và không hiển thị quảng cáo.</li>
+        <li>Tất cả Vàng, Rau sạch, Vé rương, Nhân vật, Trang phục và Vật phẩm trong game đều là vật phẩm ảo phục vụ giải trí, <strong>không thể mua bán, trao đổi hoặc quy đổi thành tiền thật</strong> dưới mọi hình thức.</li>
+      </ul>
+
+      <h2>3. Quy tắc ứng xử cộng đồng (UGC Safety)</h2>
+      <p>Nghiêm cấm các hành vi sau khi đặt tên nhân vật, trò chuyện hoặc giao dịch trong Chợ Phiên:</p>
+      <ul>
+        <li>Sử dụng ngôn từ thô tục, xúc phạm, quấy rối, kỳ thị hoặc kích động bạo lực.</li>
+        <li>Quảng cáo, gửi liên kết ngoài, lôi kéo cá cược, cờ bạc, lừa đảo hoặc mua bán tài khoản bằng tiền thật.</li>
+        <li>Can thiệp phần mềm, gian lận kết quả trận đấu hoặc khai thác lỗi hệ thống.</li>
+      </ul>
+
+      <h2>4. Kiểm duyệt, Báo cáo &amp; Xử lý vi phạm</h2>
+      <ul>
+        <li>Hệ thống tự động lọc và chặn các tin nhắn chứa nội dung vi phạm trước khi hiển thị.</li>
+        <li>Người chơi có thể dùng nút <strong>Báo cáo vi phạm</strong> hoặc <strong>Chặn</strong> ngay trên khung trò chuyện để bảo vệ trải nghiệm của mình.</li>
+        <li>Tài khoản vi phạm nghiêm trọng hoặc lặp lại nhiều lần có thể bị hạn chế trò chuyện hoặc khóa tài khoản.</li>
+      </ul>
+
+      <h2>5. Liên hệ hỗ trợ</h2>
+      <p>Mọi phản hồi hoặc báo cáo vi phạm gửi về: <a href="mailto:${escapeHtml(CONTACT_EMAIL)}">${escapeHtml(CONTACT_EMAIL)}</a>.</p>
       `,
     ),
   );

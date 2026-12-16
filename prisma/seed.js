@@ -110,7 +110,6 @@ const SHOP_ITEM_PRICES = {
 const STICKER_PACK_COUNTS = [
   { id: "capybara", name: "Capybara", count: 24 },
   { id: "duck", name: "Vịt Vàng", count: 20 },
-  { id: "pochacco", name: "Pochacco", count: 6 },
 ];
 
 const CHAT_MODERATION_CONFIG = {
