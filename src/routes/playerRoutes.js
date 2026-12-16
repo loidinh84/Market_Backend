@@ -7,6 +7,8 @@ const router = Router();
 router.use(requireAuth);
 router.get("/profile", playerController.getProfile);
 router.patch("/name", playerController.rename);
+router.post("/initial-name", playerController.setInitialName);
+router.post("/daily-login/claim", playerController.claimDailyLogin);
 router.patch("/avatar", playerController.updateAvatar);
 router.patch("/selected-character", playerController.selectCharacter);
 router.put("/match-preferences", playerController.updateMatchPreferences);

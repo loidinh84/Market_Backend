@@ -71,6 +71,13 @@ export function createGoogleUserWithStarterData({
       },
     });
 
+    await tx.player_one_time_claims.create({
+      data: {
+        player_id: user.id,
+        claim_key: "onboarding_name_pending",
+      },
+    });
+
     return { user, player };
   });
 }
@@ -127,6 +134,13 @@ export function createUserWithStarterData({
       data: {
         player_id: user.id,
         map_id: "map_cho_dau_moi",
+      },
+    });
+
+    await tx.player_one_time_claims.create({
+      data: {
+        player_id: user.id,
+        claim_key: "onboarding_name_pending",
       },
     });
 

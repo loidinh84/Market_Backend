@@ -92,3 +92,17 @@ export async function equipSkin(req, res) {
 
   res.status(200).json({ success: true, data });
 }
+
+export async function setInitialName(req, res) {
+  const { displayName } = renameSchema.parse(req.body);
+
+  const data = await playerService.setInitialName(req.user.id, displayName);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function claimDailyLogin(req, res) {
+  const data = await playerService.claimDailyLogin(req.user.id);
+
+  res.status(200).json({ success: true, data });
+}
