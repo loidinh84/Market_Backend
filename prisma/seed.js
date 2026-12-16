@@ -130,6 +130,25 @@ const DEFAULT_GIFTCODES = {
   TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 0, active: true },
 };
 
+// Nhân vật bổ sung được đồng bộ tự động qua seed (id >= 5 tránh xung đột code với 0..4 sẵn có trong DB)
+const EXTRA_CHARACTERS = [
+  {
+    id: 5,
+    code: "ong_chin_ban_kem",
+    name: "Ông Chín Bán Kem",
+    role: "Khống chế",
+    base_damage: 22,
+    base_health: 230,
+    base_defense: 18,
+    spawn_cost_red: 2,
+    spawn_cost_white: 3,
+    cooldown_ms: 5500,
+    price_coins: 4200,
+    price_rau: 300,
+    is_default: false,
+  },
+];
+
 async function main() {
   // 1. Nạp cấu hình nâng cấp nhân vật vào bảng app_config (Remote Config)
   await prisma.app_config.upsert({
@@ -300,6 +319,27 @@ async function main() {
         dm_low: null,
         dm_high: null,
       },
+    });
+  }
+
+  // 10. Upsert nhân vật mới (Ông Chín Bán Kem - Id 5) vào catalog characters
+  for (const ch of EXTRA_CHARACTERS) {
+    await prisma.characters.upsert({
+      where: { id: ch.id },
+      update: {
+        name: ch.name,
+        role: ch.role,
+        base_damage: ch.base_damage,
+        base_health: ch.base_health,
+        base_defense: ch.base_defense,
+        spawn_cost_red: ch.spawn_cost_red,
+        spawn_cost_white: ch.spawn_cost_white,
+        cooldown_ms: ch.cooldown_ms,
+        price_coins: ch.price_coins,
+        price_rau: ch.price_rau,
+        is_default: ch.is_default,
+      },
+      create: ch,
     });
   }
 }
