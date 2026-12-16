@@ -21,3 +21,14 @@ export const authLimiter = rateLimit({
     message: "Thử quá nhiều rồi, chậm lại nào bạn yêu!"
   }
 })
+
+export const chatSendLimiter = rateLimit({
+  windowMs: 30 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Bạn gửi tin nhắn quá nhanh, vui lòng chậm lại!"
+  }
+})

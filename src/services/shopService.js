@@ -35,13 +35,28 @@ export async function buyCharacter({
     throw new AppError("Nhân vật này không bán bằng loại tiền đã chọn!", 400);
   }
 
-  return shopRepo.buyCharacterInTx({
-    playerId,
-    characterId,
-    currency,
-    price,
-    idempotencyKey,
-  });
+  try {
+    return await shopRepo.buyCharacterInTx({
+      playerId,
+      characterId,
+      currency,
+      price,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx = await checkIdempotency(playerId, idempotencyKey);
+      if (existingTx) {
+        return {
+          alreadyProcessed: true,
+          characterId: Number(existingTx.ref_id),
+          transactionId: existingTx.id.toString(),
+          balanceAfter: Number(existingTx.balance_after),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 async function checkIdempotency(playerId, idempotencyKey) {
@@ -88,13 +103,28 @@ export async function buySkin({
     throw new AppError("Trang phục này không bán bằng loại tiền đã chọn!", 400);
   }
 
-  return shopRepo.buySkinInTx({
-    playerId,
-    skinId,
-    currency,
-    price,
-    idempotencyKey,
-  });
+  try {
+    return await shopRepo.buySkinInTx({
+      playerId,
+      skinId,
+      currency,
+      price,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx = await checkIdempotency(playerId, idempotencyKey);
+      if (existingTx) {
+        return {
+          alreadyProcessed: true,
+          skinId: existingTx.ref_id,
+          transactionId: existingTx.id.toString(),
+          balanceAfter: Number(existingTx.balance_after),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function buyItem({
@@ -130,14 +160,29 @@ export async function buyItem({
 
   const totalCost = unitPrice * quantity;
 
-  return shopRepo.buyItemInTx({
-    playerId,
-    itemId,
-    currency,
-    quantity,
-    totalCost,
-    idempotencyKey,
-  });
+  try {
+    return await shopRepo.buyItemInTx({
+      playerId,
+      itemId,
+      currency,
+      quantity,
+      totalCost,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx = await checkIdempotency(playerId, idempotencyKey);
+      if (existingTx) {
+        return {
+          alreadyProcessed: true,
+          itemId: existingTx.ref_id,
+          transactionId: existingTx.id.toString(),
+          balanceAfter: Number(existingTx.balance_after),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function getTransactionHistory({

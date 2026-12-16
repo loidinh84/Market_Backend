@@ -297,13 +297,21 @@ export function buyListingInTx({ listingId, buyerId }) {
         idempotencyKey: `market_buy:${refId}:seller_receive`,
       });
 
-      const buyer = await tx.players.findUnique({
-        where: { id: buyerId },
-        select: { coins: true, rau: true },
-      });
+      const [buyer, seller] = await Promise.all([
+        tx.players.findUnique({
+          where: { id: buyerId },
+          select: { coins: true, rau: true, display_name: true },
+        }),
+        tx.players.findUnique({
+          where: { id: listing.seller_id },
+          select: { coins: true, rau: true },
+        }),
+      ]);
 
       return {
         listingId: refId,
+        sellerId: listing.seller_id,
+        buyerName: buyer?.display_name ?? "Tiểu thương",
         status: "completed",
         completedAt,
         paid: {
@@ -320,6 +328,12 @@ export function buyListingInTx({ listingId, buyerId }) {
           coins: Number(buyer.coins),
           rau: Number(buyer.rau),
         },
+        sellerBalance: seller
+          ? {
+              coins: Number(seller.coins),
+              rau: Number(seller.rau),
+            }
+          : null,
       };
     },
     { timeout: 15000 },

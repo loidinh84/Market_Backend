@@ -97,6 +97,13 @@ export async function startMatch({
   characterIds,
   itemIds = [],
 }) {
+  if (playType !== "Bot") {
+    throw new AppError(
+      "Lỗi trận đấu!",
+      403,
+    );
+  }
+
   const uniqueCharIds = [...new Set(characterIds)];
   const uniqueItemIds = [...new Set(itemIds)];
 
@@ -113,7 +120,7 @@ export async function startMatch({
   }
 
   if (!map || map.is_coming_soon) {
-    throw new AppError("Bản đồ không tồn tại hoặc sắp ra mắt!", 400);
+    throw new AppError("Bản đồ sắp ra mắt, bạn đợi nhé!", 400);
   }
 
   if (playType === "Ranked") {
@@ -179,22 +186,56 @@ export async function getMatchHistory({ playerId, page = 1, limit = 20 }) {
   const totalPages = Math.ceil(total / limit);
 
   return {
-    items: items.map((row) => ({
-      matchId: row.match_id,
-      playType: row.matches.play_type,
-      teamMode: row.matches.team_mode,
-      mapId: row.matches.map_id,
-      mapName: row.matches.maps?.name ?? row.matches.map_id,
-      team: row.team,
-      result: row.result ?? "in_progress",
-      coinsDelta: row.coins_delta,
-      rauDelta: row.rau_delta,
-      expDelta: row.exp_delta,
-      rpDelta: row.rp_delta,
-      loadout: row.loadout,
-      startedAt: row.matches.started_at,
-      endedAt: row.matches.ended_at,
-    })),
+    items: items.map((row) => {
+      const startedAt = row.matches.started_at;
+      const endedAt = row.matches.ended_at;
+      const durationSeconds =
+        startedAt && endedAt
+          ? Math.max(
+              1,
+              Math.round(
+                (new Date(endedAt).getTime() - new Date(startedAt).getTime()) /
+                  1000,
+              ),
+            )
+          : null;
+
+      const participants = (row.matches.match_participants ?? []).map((p) => ({
+        playerId: p.player_id,
+        playerCode: p.players?.player_code ?? "",
+        displayName: p.players?.display_name ?? "Người chơi",
+        avatarStyleIndex: p.players?.avatar_style_index ?? 0,
+        level: p.players?.level ?? 1,
+        rankTier: p.players?.rank_tier ?? 0,
+        team: p.team,
+        isSelf: p.player_id === playerId,
+        result: p.result ?? null,
+      }));
+
+      const opponents = participants.filter((p) => p.team !== row.team);
+
+      return {
+        matchId: row.match_id,
+        playType: row.matches.play_type,
+        teamMode: row.matches.team_mode,
+        mapId: row.matches.map_id,
+        mapName: row.matches.maps?.name ?? row.matches.map_id,
+        botDifficulty: row.matches.bot_difficulty ?? null,
+        team: row.team,
+        winnerTeam: row.matches.winner_team ?? null,
+        result: row.result ?? "in_progress",
+        coinsDelta: row.coins_delta,
+        rauDelta: row.rau_delta,
+        expDelta: row.exp_delta,
+        rpDelta: row.rp_delta,
+        loadout: row.loadout,
+        durationSeconds,
+        participants,
+        opponents,
+        startedAt,
+        endedAt,
+      };
+    }),
     pagination: {
       page,
       limit,

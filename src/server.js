@@ -3,11 +3,13 @@ import prisma from "./config/db.js";
 import app from "./app.js";
 import { initWebSocketServer } from "./realtime/wsServer.js";
 import { initMatchmaking } from "./realtime/matchmakingManager.js";
+import { initChatRealtime } from "./realtime/chatManager.js";
 import {
   initBattleRooms,
   createBattleRoom,
   isPlayerInBattle,
 } from "./realtime/battleRoomManager.js";
+import { startMaintenanceJobs } from "./utils/maintenanceJobs.js";
 
 const requiredEnv = [
   "PORT",
@@ -37,24 +39,58 @@ initMatchmaking({
   onMatchReady: createBattleRoom,
   isPlayerInBattle,
 });
+initChatRealtime();
+const stopMaintenanceJobs = startMaintenanceJobs();
+
+let isShuttingDown = false;
+const SHUTDOWN_TIMEOUT_MS = 10 * 1000;
+
+async function gracefulShutdown(signal, exitCode = 0) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+
+  console.log(`Received ${signal}. Closing server gracefully...`);
+  const forceExitTimer = setTimeout(() => {
+    console.error("Graceful shutdown timed out. Forcing exit...");
+    process.exit(exitCode || 1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExitTimer.unref?.();
+
+  try {
+    stopMaintenanceJobs();
+  } catch (err) {
+    console.error("Error stopping maintenance jobs:", err);
+  }
+
+  try {
+    closeWsServer();
+  } catch (err) {
+    console.error("Error closing WebSocket server:", err);
+  }
+
+  const finishClose = async () => {
+    try {
+      await prisma.$disconnect();
+      console.log("Database disconnected. Bye!");
+    } catch (err) {
+      console.error("Error disconnecting Prisma:", err);
+    } finally {
+      clearTimeout(forceExitTimer);
+      process.exit(exitCode);
+    }
+  };
+
+  server.close(() => {
+    finishClose();
+  });
+  server.closeIdleConnections?.();
+}
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
   console.error("Unhandled Rejection. Shutting down...", err);
-  server.close(() => {
-    process.exit(1);
-  });
+  gracefulShutdown("unhandledRejection", 1);
 });
 
-async function gracefulShutdown(signal) {
-  console.log(`Received ${signal}. Closing server gracefully...`);
-  closeWsServer();
-  server.close(async () => {
-    await prisma.$disconnect();
-    console.log("Database disconnected. Bye!");
-    process.exit(0);
-  });
-}
-
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM", 0));
+process.on("SIGINT", () => gracefulShutdown("SIGINT", 0));

@@ -5,6 +5,7 @@ import * as gachaRepo from "../repositories/gachaRepository.js";
 
 const DUPLICATE_CHARACTER_COINS = 1500;
 const DUPLICATE_SKIN_COINS = 500;
+const DEFAULT_GACHA_TICKET_PRICE = { coins: 100, rau: 10 };
 
 export async function getGachaStatus(playerId) {
   const banner = await gachaRepo.findActiveBanner();
@@ -50,7 +51,7 @@ export async function getGachaStatus(playerId) {
         claimed: claimedSet.has(m.pulls_required),
       })),
     },
-    ticketPrice: ticketPriceConfig?.value ?? null,
+    ticketPrice: ticketPriceConfig?.value ?? DEFAULT_GACHA_TICKET_PRICE,
     playerState: {
       gachaTickets: player.gacha_tickets,
       pityCount: state?.pity_count ?? 0,
@@ -86,7 +87,11 @@ export async function buyGachaTickets({
   }
 
   const priceConfig = await gachaRepo.findAppConfigByKey("gacha_ticket_price");
-  const unitPrice = priceConfig?.value?.[currency];
+  const effectivePriceMap =
+    priceConfig?.value && typeof priceConfig.value === "object"
+      ? priceConfig.value
+      : DEFAULT_GACHA_TICKET_PRICE;
+  const unitPrice = effectivePriceMap?.[currency];
 
   if (!Number.isInteger(unitPrice) || unitPrice <= 0) {
     throw new AppError("Loại tiền này hiện không hỗ trợ mua vé quay!", 400);
@@ -94,13 +99,29 @@ export async function buyGachaTickets({
 
   const totalCost = unitPrice * quantity;
 
-  return gachaRepo.buyGachaTicketsInTx({
-    playerId,
-    currency,
-    quantity,
-    totalCost,
-    idempotencyKey,
-  });
+  try {
+    return await gachaRepo.buyGachaTicketsInTx({
+      playerId,
+      currency,
+      quantity,
+      totalCost,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx =
+        await economyRepo.findTransactionByIdempotencyKey(idempotencyKey);
+      if (existingTx && existingTx.player_id === playerId) {
+        return {
+          alreadyProcessed: true,
+          quantity: Number(existingTx.ref_id),
+          transactionId: existingTx.id.toString(),
+          balanceAfter: Number(existingTx.balance_after),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 function pickWeightedReward(pool) {
@@ -157,21 +178,36 @@ export async function pullGacha({ playerId, count, idempotencyKey = null }) {
     throw new AppError("Banner quay thưởng hiện chưa sẵn sàng!", 404);
   }
 
-  return gachaRepo.executeGachaPullInTx({
-    playerId,
-    bannerId: banner.id,
-    count,
-    rollBatchFn: (currentPity) =>
-      rollBatchRewards({
-        currentPity,
-        pityMax: banner.pity_max,
-        rewards: banner.gacha_rewards,
-        count,
-      }),
-    duplicateCharacterCoins: DUPLICATE_CHARACTER_COINS,
-    duplicateSkinCoins: DUPLICATE_SKIN_COINS,
-    idempotencyKey,
-  });
+  try {
+    return await gachaRepo.executeGachaPullInTx({
+      playerId,
+      bannerId: banner.id,
+      count,
+      rollBatchFn: (currentPity) =>
+        rollBatchRewards({
+          currentPity,
+          pityMax: banner.pity_max,
+          rewards: banner.gacha_rewards,
+          count,
+        }),
+      duplicateCharacterCoins: DUPLICATE_CHARACTER_COINS,
+      duplicateSkinCoins: DUPLICATE_SKIN_COINS,
+      idempotencyKey,
+    });
+  } catch (err) {
+    if (err?.code === "P2002" && idempotencyKey) {
+      const existingTx =
+        await economyRepo.findTransactionByIdempotencyKey(idempotencyKey);
+      if (existingTx && existingTx.player_id === playerId) {
+        return {
+          alreadyProcessed: true,
+          batchId: existingTx.ref_id,
+          transactionId: existingTx.id.toString(),
+        };
+      }
+    }
+    throw err;
+  }
 }
 
 export async function claimGachaMilestone({ playerId, pullsRequired }) {

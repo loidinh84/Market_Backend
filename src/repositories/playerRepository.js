@@ -1,4 +1,6 @@
 import prisma from "../config/db.js";
+import { AppError } from "../utils/appError.js";
+import { addCurrencyInTx } from "./economyRepository.js";
 
 const RENAME_CARD_ITEM_ID = "item_the_doi_ten";
 
@@ -168,6 +170,120 @@ export function updateEquippedSkin(playerId, skinId) {
   });
 }
 
+export function updateAvatarStyleIndex(playerId, avatarStyleIndex) {
+  return prisma.players.update({
+    where: { id: playerId },
+    data: {
+      avatar_style_index: avatarStyleIndex,
+      updated_at: new Date(),
+    },
+    select: {
+      avatar_style_index: true,
+    },
+  });
+}
+
+export function findAppConfigByKey(key) {
+  return prisma.app_config.findUnique({
+    where: { key },
+  });
+}
+
+export function claimGiftcodeInTx({
+  playerId,
+  code,
+  coins = 0,
+  rau = 0,
+  gachaTickets = 0,
+}) {
+  const claimKey = `giftcode:${code}`;
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.player_one_time_claims.findUnique({
+      where: {
+        player_id_claim_key: {
+          player_id: playerId,
+          claim_key: claimKey,
+        },
+      },
+    });
+    if (existing) {
+      throw new AppError("Bạn đã sử dụng mã quà tặng này rồi!", 409);
+    }
+
+    try {
+      await tx.player_one_time_claims.create({
+        data: {
+          player_id: playerId,
+          claim_key: claimKey,
+        },
+      });
+    } catch (err) {
+      if (err?.code === "P2002") {
+        throw new AppError("Bạn đã sử dụng mã quà tặng này rồi!", 409);
+      }
+      throw err;
+    }
+
+    let latestBalance = null;
+    if (coins > 0) {
+      latestBalance = await addCurrencyInTx(tx, {
+        playerId,
+        currency: "coins",
+        amount: coins,
+        reason: "giftcode",
+        refType: "giftcode",
+        refId: code,
+        idempotencyKey: `giftcode:${playerId}:${code}:coins`,
+      });
+    }
+    if (rau > 0) {
+      latestBalance = await addCurrencyInTx(tx, {
+        playerId,
+        currency: "rau",
+        amount: rau,
+        reason: "giftcode",
+        refType: "giftcode",
+        refId: code,
+        idempotencyKey: `giftcode:${playerId}:${code}:rau`,
+      });
+    }
+
+    let currentTickets = null;
+    if (gachaTickets > 0) {
+      const updated = await tx.players.update({
+        where: { id: playerId },
+        data: {
+          gacha_tickets: { increment: gachaTickets },
+          updated_at: new Date(),
+        },
+        select: { coins: true, rau: true, gacha_tickets: true },
+      });
+      latestBalance = {
+        coins: Number(updated.coins),
+        rau: Number(updated.rau),
+      };
+      currentTickets = updated.gacha_tickets;
+    } else {
+      const p = await tx.players.findUnique({
+        where: { id: playerId },
+        select: { coins: true, rau: true, gacha_tickets: true },
+      });
+      if (!latestBalance && p) {
+        latestBalance = { coins: Number(p.coins), rau: Number(p.rau) };
+      }
+      currentTickets = p?.gacha_tickets ?? 0;
+    }
+
+    return {
+      code,
+      claimKey,
+      reward: { coins, rau, gachaTickets },
+      balance: latestBalance ?? { coins: 0, rau: 0 },
+      gachaTickets: currentTickets,
+    };
+  });
+}
+
 export function findOneTimeClaimsByPlayer(playerId) {
   return prisma.player_one_time_claims.findMany({
     where: { player_id: playerId },
@@ -177,16 +293,30 @@ export function findOneTimeClaimsByPlayer(playerId) {
 
 export async function setInitialDisplayNameInTx(playerId, newDisplayName) {
   return prisma.$transaction(async (tx) => {
-    const alreadySet = await tx.player_one_time_claims.findUnique({
-      where: {
-        player_id_claim_key: {
-          player_id: playerId,
-          claim_key: "onboarding_name_set",
-        },
-      },
-    });
+    await tx.$queryRaw`
+      SELECT id FROM players WHERE id = ${playerId}::uuid FOR UPDATE
+    `;
 
-    if (alreadySet) {
+    const [pending, alreadySet] = await Promise.all([
+      tx.player_one_time_claims.findUnique({
+        where: {
+          player_id_claim_key: {
+            player_id: playerId,
+            claim_key: "onboarding_name_pending",
+          },
+        },
+      }),
+      tx.player_one_time_claims.findUnique({
+        where: {
+          player_id_claim_key: {
+            player_id: playerId,
+            claim_key: "onboarding_name_set",
+          },
+        },
+      }),
+    ]);
+
+    if (!pending || alreadySet) {
       return null;
     }
 
@@ -209,12 +339,19 @@ export async function setInitialDisplayNameInTx(playerId, newDisplayName) {
       },
     });
 
-    await tx.player_one_time_claims.create({
-      data: {
-        player_id: playerId,
-        claim_key: "onboarding_name_set",
-      },
-    });
+    try {
+      await tx.player_one_time_claims.create({
+        data: {
+          player_id: playerId,
+          claim_key: "onboarding_name_set",
+        },
+      });
+    } catch (err) {
+      if (err?.code === "P2002") {
+        return null;
+      }
+      throw err;
+    }
 
     return {
       displayName: updated.display_name,
@@ -222,28 +359,56 @@ export async function setInitialDisplayNameInTx(playerId, newDisplayName) {
   });
 }
 
-export async function claimDailyLoginRewardInTx(playerId, day, claimKey, reward) {
+export async function claimDailyLoginRewardInTx({
+  playerId,
+  prefix,
+  totalDays,
+  rewardsTable,
+  buildStateFn,
+}) {
   const now = new Date();
   return prisma.$transaction(async (tx) => {
-    const existing = await tx.player_one_time_claims.findUnique({
-      where: {
-        player_id_claim_key: {
-          player_id: playerId,
-          claim_key: claimKey,
-        },
-      },
-    });
-    if (existing) {
-      return null;
+    const locked = await tx.$queryRaw`
+      SELECT id FROM players WHERE id = ${playerId}::uuid FOR UPDATE
+    `;
+    if (!locked || locked.length === 0) {
+      throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
     }
 
-    await tx.player_one_time_claims.create({
-      data: {
-        player_id: playerId,
-        claim_key: claimKey,
-        claimed_at: now,
-      },
+    const claims = await tx.player_one_time_claims.findMany({
+      where: { player_id: playerId },
+      orderBy: { claimed_at: "asc" },
     });
+
+    const state = buildStateFn(claims, now);
+    if (state.claimedDays >= totalDays) {
+      throw new AppError("Bạn đã nhận đủ toàn bộ 14 ngày quà đăng nhập!", 400);
+    }
+    if (!state.canClaimToday) {
+      throw new AppError(
+        "Hôm nay bạn đã điểm danh nhận quà rồi, hẹn quay lại ngày mai nhé!",
+        400,
+      );
+    }
+
+    const day = state.nextDay;
+    const reward = rewardsTable[day - 1];
+    const claimKey = `${prefix}${String(day).padStart(2, "0")}`;
+
+    try {
+      await tx.player_one_time_claims.create({
+        data: {
+          player_id: playerId,
+          claim_key: claimKey,
+          claimed_at: now,
+        },
+      });
+    } catch (err) {
+      if (err?.code === "P2002") {
+        throw new AppError("Quà điểm danh ngày này đã được nhận trước đó!", 409);
+      }
+      throw err;
+    }
 
     const coinsGain = Number(reward.coins || 0);
     const rauGain = Number(reward.rau || 0);
@@ -274,6 +439,7 @@ export async function claimDailyLoginRewardInTx(playerId, day, claimKey, reward)
           reason: `daily_login_day_${day}`,
           ref_type: "daily_login",
           ref_id: claimKey,
+          idempotency_key: `daily_login:${playerId}:${claimKey}:coins`,
         },
       });
     }
@@ -288,6 +454,22 @@ export async function claimDailyLoginRewardInTx(playerId, day, claimKey, reward)
           reason: `daily_login_day_${day}`,
           ref_type: "daily_login",
           ref_id: claimKey,
+          idempotency_key: `daily_login:${playerId}:${claimKey}:rau`,
+        },
+      });
+    }
+
+    if (ticketGain > 0) {
+      await tx.currency_transactions.create({
+        data: {
+          player_id: playerId,
+          currency: "gacha_tickets",
+          delta: BigInt(ticketGain),
+          balance_after: BigInt(updatedPlayer.gacha_tickets),
+          reason: `daily_login_day_${day}`,
+          ref_type: "daily_login",
+          ref_id: claimKey,
+          idempotency_key: `daily_login:${playerId}:${claimKey}:tickets`,
         },
       });
     }
@@ -320,14 +502,21 @@ export async function claimDailyLoginRewardInTx(playerId, day, claimKey, reward)
       });
     }
 
+    const updatedClaims = [
+      ...claims,
+      { claim_key: claimKey, claimed_at: now },
+    ];
+
     return {
-      claimedAt: now,
+      day,
+      reward,
       balance: {
         coins: Number(updatedPlayer.coins),
         rau: Number(updatedPlayer.rau),
         gachaTickets: updatedPlayer.gacha_tickets,
       },
       grantedItems,
+      dailyLogin: buildStateFn(updatedClaims, now),
     };
   });
 }

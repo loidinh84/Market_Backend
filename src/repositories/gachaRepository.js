@@ -1,21 +1,26 @@
 import prisma from "../config/db.js";
 import crypto from "crypto";
 import { AppError } from "../utils/appError.js";
+import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx, spendCurrencyInTx } from "./economyRepository.js";
 
+const GACHA_CATALOG_TTL_MS = 2 * 60 * 1000;
+
 export function findActiveBanner() {
-  return prisma.gacha_banners.findFirst({
-    where: { is_active: true },
-    orderBy: { id: "asc" },
-    include: {
-      gacha_rewards: {
-        orderBy: { id: "asc" },
+  return getOrSetCache("gacha:active_banner", GACHA_CATALOG_TTL_MS, () =>
+    prisma.gacha_banners.findFirst({
+      where: { is_active: true },
+      orderBy: { id: "asc" },
+      include: {
+        gacha_rewards: {
+          orderBy: { id: "asc" },
+        },
+        gacha_milestones: {
+          orderBy: { pulls_required: "asc" },
+        },
       },
-      gacha_milestones: {
-        orderBy: { pulls_required: "asc" },
-      },
-    },
-  });
+    }),
+  );
 }
 
 export async function findPlayerGachaSnapshot(playerId, bannerId) {
@@ -45,9 +50,11 @@ export async function findPlayerGachaSnapshot(playerId, bannerId) {
 }
 
 export function findAppConfigByKey(key) {
-  return prisma.app_config.findUnique({
-    where: { key },
-  });
+  return getOrSetCache(`config:${key}`, GACHA_CATALOG_TTL_MS, () =>
+    prisma.app_config.findUnique({
+      where: { key },
+    }),
+  );
 }
 
 export function buyGachaTicketsInTx({
@@ -134,19 +141,25 @@ export function executeGachaPullInTx({
         throw new AppError(`Bạn cần ít nhất ${count} vé quay!`, 400);
       }
 
-      const [playerAfterSpend, state, ownedChars, ownedSkins] =
+      // Khóa dòng trạng thái pity/milestone bằng FOR UPDATE để chống race condition khi quay song song
+      await tx.$executeRaw`
+        INSERT INTO player_gacha_state (player_id, banner_id, pity_count, milestone_progress)
+        VALUES (${playerId}::uuid, ${bannerId}, 0, 0)
+        ON CONFLICT (player_id, banner_id) DO NOTHING
+      `;
+      const lockedStates = await tx.$queryRaw`
+        SELECT pity_count, milestone_progress
+        FROM player_gacha_state
+        WHERE player_id = ${playerId}::uuid AND banner_id = ${bannerId}
+        FOR UPDATE
+      `;
+      const state = lockedStates[0] ?? null;
+
+      const [playerAfterSpend, ownedChars, ownedSkins] =
         await Promise.all([
           tx.players.findUnique({
             where: { id: playerId },
             select: { coins: true, rau: true, gacha_tickets: true },
-          }),
-          tx.player_gacha_state.findUnique({
-            where: {
-              player_id_banner_id: {
-                player_id: playerId,
-                banner_id: bannerId,
-              },
-            },
           }),
           tx.player_characters.findMany({
             where: { player_id: playerId },
