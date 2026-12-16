@@ -66,6 +66,13 @@ export function createUserWithStarterData({
       },
     });
 
+    await tx.player_one_time_claims.create({
+      data: {
+        player_id: user.id,
+        claim_key: "onboarding_name_pending",
+      },
+    });
+
     return { user, player };
   });
 }
