@@ -10,13 +10,27 @@ const renameSchema = z.object({
     .max(24, "Tên hiển thị quá dài!"),
 });
 
-const updateAvatarSchema = z.object({
-  avatarStyleIndex: z
-    .number()
-    .int()
-    .min(0, "Ảnh đại diện không hợp lệ!")
-    .max(19, "Ảnh đại diện không hợp lệ!"),
-});
+const updateAvatarSchema = z
+  .object({
+    avatarStyleIndex: z
+      .number()
+      .int()
+      .min(0, "Ảnh đại diện không hợp lệ!")
+      .max(19, "Ảnh đại diện không hợp lệ!")
+      .optional(),
+    avatarFrameIndex: z
+      .number()
+      .int()
+      .min(0, "Khung đại diện không hợp lệ!")
+      .max(15, "Khung đại diện không hợp lệ!")
+      .optional(),
+  })
+  .refine(
+    (val) =>
+      val.avatarStyleIndex !== undefined ||
+      val.avatarFrameIndex !== undefined,
+    { message: "Vui lòng chọn ảnh hoặc khung đại diện!" },
+  );
 
 const giftcodeSchema = z.object({
   code: z
@@ -89,9 +103,15 @@ export async function rename(req, res) {
 }
 
 export async function updateAvatar(req, res) {
-  const { avatarStyleIndex } = updateAvatarSchema.parse(req.body);
+  const { avatarStyleIndex, avatarFrameIndex } = updateAvatarSchema.parse(
+    req.body,
+  );
 
-  const data = await playerService.updateAvatar(req.user.id, avatarStyleIndex);
+  const data = await playerService.updateAvatar(
+    req.user.id,
+    avatarStyleIndex,
+    avatarFrameIndex,
+  );
 
   res.status(200).json({ success: true, data });
 }
