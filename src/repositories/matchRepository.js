@@ -112,10 +112,68 @@ export function startMatchInTx({
   });
 }
 
+function sanitizeSummarySnapshot(summary, rpByPlayerId = null) {
+  if (!summary || typeof summary !== "object") return null;
+  const clampInt = (v, min, max, fallback = 0) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  };
+  const rawRows = Array.isArray(summary.rows) ? summary.rows.slice(0, 6) : [];
+  const rows = rawRows
+    .filter((r) => r && typeof r === "object")
+    .map((r) => {
+      const pid = typeof r.playerId === "string" ? r.playerId.slice(0, 80) : "";
+      const rpOverride =
+        rpByPlayerId && pid && Object.prototype.hasOwnProperty.call(rpByPlayerId, pid)
+          ? rpByPlayerId[pid]
+          : null;
+      return {
+        playerId: pid,
+        displayName: String(r.displayName || "Thương lái").slice(0, 60),
+        level: clampInt(r.level, 1, 999, 1),
+        avatarStyleIndex: clampInt(r.avatarStyleIndex, 0, 50, 0),
+        team: clampInt(r.team, 1, 2, 1),
+        unitsDeployed: clampInt(r.unitsDeployed, 0, 9999, 0),
+        kills: clampInt(r.kills, 0, 9999, 0),
+        damage: clampInt(r.damage, 0, 99999999, 0),
+        marketLevel: clampInt(r.marketLevel, 1, 5, 1),
+        rankPointsDelta:
+          rpOverride !== null
+            ? clampInt(rpOverride, -500, 500, 0)
+            : clampInt(r.rankPointsDelta, -500, 500, 0),
+        isMvp: Boolean(r.isMvp),
+        isSvp: Boolean(r.isSvp),
+      };
+    });
+
+  return {
+    team1BaseHpPercent: clampInt(summary.team1BaseHpPercent, 0, 100, 0),
+    team2BaseHpPercent: clampInt(summary.team2BaseHpPercent, 0, 100, 0),
+    durationSeconds:
+      summary.durationSeconds !== undefined
+        ? clampInt(summary.durationSeconds, 0, 7200, 0)
+        : undefined,
+    rows,
+  };
+}
+
+function mergeCustomConfigWithSummary(existingConfig, summary, rpByPlayerId = null) {
+  const cleanSummary = sanitizeSummarySnapshot(summary, rpByPlayerId);
+  if (!cleanSummary) return existingConfig ?? null;
+  const base =
+    existingConfig && typeof existingConfig === "object" && !Array.isArray(existingConfig)
+      ? { ...existingConfig }
+      : {};
+  base.summary = cleanSummary;
+  return base;
+}
+
 export function finishMatchInTx({
   matchId,
   playerId,
   result,
+  summary = null,
   computeOutcomeFn,
 }) {
   return prisma.$transaction(
@@ -201,6 +259,17 @@ export function finishMatchInTx({
         player,
         rankTiers,
       });
+
+      if (summary) {
+        await tx.matches.update({
+          where: { id: matchId },
+          data: {
+            custom_config: mergeCustomConfigWithSummary(match.custom_config, summary, {
+              [playerId]: outcome.rpDelta,
+            }),
+          },
+        });
+      }
 
       await tx.match_participants.update({
         where: {
@@ -290,7 +359,8 @@ export async function findPlayerMatchHistory({
   page = 1,
   limit = 20,
 }) {
-  const where = { player_id: playerId };
+  // Chỉ trả về các trận đã kết thúc (có kết quả win/lose/draw/left), bỏ qua bản ghi đang đấu dở
+  const where = { player_id: playerId, result: { not: null } };
   const skip = (page - 1) * limit;
 
   const [items, total] = await Promise.all([
@@ -494,6 +564,7 @@ export function settlePvpMatchInTx({
   matchId,
   winnerTeam = null,
   leaverPlayerIds = [],
+  summary = null,
   computeOutcomeFn,
 }) {
   const leaverSet = new Set(leaverPlayerIds);
@@ -659,6 +730,23 @@ export function settlePvpMatchInTx({
             rau: latestRau,
           },
         };
+      }
+
+      if (summary) {
+        const rpByPlayerId = {};
+        for (const [pid, resObj] of Object.entries(resultsByPlayerId)) {
+          rpByPlayerId[pid] = resObj?.rewards?.rpDelta ?? 0;
+        }
+        await tx.matches.update({
+          where: { id: matchId },
+          data: {
+            custom_config: mergeCustomConfigWithSummary(
+              match.custom_config,
+              summary,
+              rpByPlayerId,
+            ),
+          },
+        });
       }
 
       return {

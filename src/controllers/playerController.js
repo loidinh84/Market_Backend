@@ -42,6 +42,14 @@ const equipSkinSchema = z.object({
   skinId: z.string().trim().min(1, "Vui lòng chọn trang phục!"),
 });
 
+const privacySettingsSchema = z.object({
+  publicProfile: z.boolean().optional(),
+  showMatchHistory: z.boolean().optional(),
+  showRankStats: z.boolean().optional(),
+  showCharacters: z.boolean().optional(),
+  allowFriendRequests: z.boolean().optional(),
+});
+
 const registerDeviceTokenSchema = z.object({
   token: z
     .string()
@@ -128,6 +136,20 @@ export async function setInitialName(req, res) {
 
 export async function claimDailyLogin(req, res) {
   const data = await playerService.claimDailyLogin(req.user.id);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function updatePrivacySettings(req, res) {
+  const body = privacySettingsSchema.parse(req.body);
+  const data = await playerService.updatePrivacySettings(req.user.id, body);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function getPublicProfile(req, res) {
+  const targetId = String(req.params.targetId ?? "").trim();
+  const data = await playerService.getPublicProfile(req.user.id, targetId);
 
   res.status(200).json({ success: true, data });
 }

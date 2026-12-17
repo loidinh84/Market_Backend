@@ -1,5 +1,6 @@
 import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
+import * as playerRepo from "../repositories/playerRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 import { notifyFriendRequestReceived } from "./pushNotificationService.js";
@@ -110,6 +111,20 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
 
   if (!target) {
     throw new AppError("Không tìm thấy người chơi này!", 404);
+  }
+
+  const isReplyingIncomingRequest =
+    existing &&
+    existing.status === "pending" &&
+    existing.requested_by !== playerId;
+  if (!isReplyingIncomingRequest) {
+    const targetPrivacy = await playerRepo.getPlayerPrivacySettings(targetPlayerId);
+    if (!targetPrivacy.allowFriendRequests) {
+      throw new AppError(
+        "Người chơi đang tắt nhận lời mời kết bạn.",
+        403,
+      );
+    }
   }
 
   if (existing) {
