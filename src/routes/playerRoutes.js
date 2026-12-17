@@ -16,5 +16,8 @@ router.patch("/selected-character", playerController.selectCharacter);
 router.put("/match-preferences", playerController.updateMatchPreferences);
 router.patch("/equipped-skin", playerController.equipSkin);
 router.post("/giftcode", playerController.redeemGiftcode);
+router.post("/device-token", playerController.registerDeviceToken);
+router.delete("/device-token", playerController.unregisterDeviceToken);
+router.patch("/notification-settings", playerController.updateNotificationSettings);
 
 export default router;
