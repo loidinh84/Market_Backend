@@ -520,3 +520,127 @@ export async function claimDailyLoginRewardInTx({
     };
   });
 }
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const DEFAULT_PRIVACY_SETTINGS = Object.freeze({
+  publicProfile: true,
+  showMatchHistory: true,
+  showRankStats: true,
+  showCharacters: true,
+  allowFriendRequests: true,
+});
+
+export function normalizePrivacySettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    publicProfile:
+      typeof src.publicProfile === "boolean" ? src.publicProfile : true,
+    showMatchHistory:
+      typeof src.showMatchHistory === "boolean" ? src.showMatchHistory : true,
+    showRankStats:
+      typeof src.showRankStats === "boolean" ? src.showRankStats : true,
+    showCharacters:
+      typeof src.showCharacters === "boolean" ? src.showCharacters : true,
+    allowFriendRequests:
+      typeof src.allowFriendRequests === "boolean"
+        ? src.allowFriendRequests
+        : true,
+  };
+}
+
+let privacyTableEnsured = false;
+
+async function ensurePrivacyTable() {
+  if (privacyTableEnsured) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS player_privacy_settings (
+      player_id UUID PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+      settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  privacyTableEnsured = true;
+}
+
+export async function getPlayerPrivacySettings(playerId) {
+  try {
+    await ensurePrivacyTable();
+    const rows = await prisma.$queryRaw`
+      SELECT settings
+      FROM player_privacy_settings
+      WHERE player_id = ${playerId}::uuid
+      LIMIT 1
+    `;
+    if (!rows || rows.length === 0) {
+      return { ...DEFAULT_PRIVACY_SETTINGS };
+    }
+    return normalizePrivacySettings(rows[0].settings);
+  } catch (err) {
+    console.error(
+      "[Privacy] getPlayerPrivacySettings fallback:",
+      err?.message || err,
+    );
+    return { ...DEFAULT_PRIVACY_SETTINGS };
+  }
+}
+
+export async function upsertPlayerPrivacySettings(playerId, partial) {
+  await ensurePrivacyTable();
+  const current = await getPlayerPrivacySettings(playerId);
+  const merged = normalizePrivacySettings({
+    ...current,
+    ...(partial && typeof partial === "object" ? partial : {}),
+  });
+  const jsonStr = JSON.stringify(merged);
+  await prisma.$executeRaw`
+    INSERT INTO player_privacy_settings (player_id, settings, updated_at)
+    VALUES (${playerId}::uuid, ${jsonStr}::jsonb, NOW())
+    ON CONFLICT (player_id)
+    DO UPDATE SET settings = EXCLUDED.settings, updated_at = NOW()
+  `;
+  return merged;
+}
+
+export function findPublicPlayerTarget(targetIdOrCode) {
+  const clean = String(targetIdOrCode ?? "").trim();
+  if (!clean) return Promise.resolve(null);
+
+  const isUuid = UUID_REGEX.test(clean);
+  const where = isUuid
+    ? { id: clean }
+    : { player_code: clean.replace(/^#/, "").toUpperCase() };
+
+  return prisma.players.findFirst({
+    where,
+    select: {
+      id: true,
+      player_code: true,
+      display_name: true,
+      avatar_style_index: true,
+      level: true,
+      rank_tier: true,
+      rank_points: true,
+      highest_rank_tier: true,
+      total_matches: true,
+      total_wins: true,
+      selected_character_id: true,
+      equipped_skin_id: true,
+      users: {
+        select: {
+          status: true,
+        },
+      },
+      player_characters: {
+        orderBy: { character_id: "asc" },
+        select: {
+          character_id: true,
+          damage_level: true,
+          health_level: true,
+          defense_level: true,
+        },
+      },
+    },
+  });
+}
