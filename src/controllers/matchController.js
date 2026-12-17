@@ -18,8 +18,33 @@ const matchParamsSchema = z.object({
   matchId: z.uuid("Trận đấu không hợp lệ!"),
 });
 
+const summaryRowSchema = z.object({
+  playerId: z.string().max(80).optional(),
+  displayName: z.string().trim().min(1).max(60),
+  level: z.number().int().min(1).max(999).default(1),
+  avatarStyleIndex: z.number().int().min(0).max(50).default(0),
+  team: z.number().int().min(1).max(2).default(1),
+  unitsDeployed: z.number().int().min(0).max(9999).default(0),
+  kills: z.number().int().min(0).max(9999).default(0),
+  damage: z.number().int().min(0).max(99999999).default(0),
+  marketLevel: z.number().int().min(1).max(5).default(1),
+  rankPointsDelta: z.number().int().min(-500).max(500).default(0),
+  isMvp: z.boolean().default(false),
+  isSvp: z.boolean().default(false),
+});
+
+const matchSummarySchema = z
+  .object({
+    team1BaseHpPercent: z.number().int().min(0).max(100).default(0),
+    team2BaseHpPercent: z.number().int().min(0).max(100).default(0),
+    durationSeconds: z.number().int().min(0).max(7200).optional(),
+    rows: z.array(summaryRowSchema).max(6).default([]),
+  })
+  .optional();
+
 const finishMatchSchema = z.object({
   result: z.enum(["win", "lose", "draw", "left"]),
+  summary: matchSummarySchema,
 });
 
 const historyQuerySchema = z.object({
@@ -38,11 +63,12 @@ export async function startMatch(req, res) {
 
 export async function finishMatch(req, res) {
   const { matchId } = matchParamsSchema.parse(req.params);
-  const { result } = finishMatchSchema.parse(req.body);
+  const { result, summary } = finishMatchSchema.parse(req.body);
   const data = await matchService.finishMatch({
     matchId,
     playerId: req.user.id,
     result,
+    summary,
   });
   res.status(200).json({ success: true, data });
 }

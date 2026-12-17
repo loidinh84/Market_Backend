@@ -253,11 +253,21 @@ async function settleBattleRoom(
     new Set([...(room.leaverPlayerIds || []), ...(leaverPlayerIds || [])]),
   );
 
+  // Ưu tiên bản tóm tắt chiến đấu từ Host (đồng nhất nhất), fallback sang báo cáo đầu tiên có dữ liệu
+  let bestSummary = null;
+  if (room.reportedSummaries && room.reportedSummaries.size > 0) {
+    bestSummary =
+      (room.hostPlayerId && room.reportedSummaries.get(room.hostPlayerId)) ||
+      room.reportedSummaries.values().next().value ||
+      null;
+  }
+
   try {
     const settled = await matchRepo.settlePvpMatchInTx({
       matchId: room.matchId,
       winnerTeam,
       leaverPlayerIds: mergedLeavers,
+      summary: bestSummary,
       computeOutcomeFn: computeMatchOutcome,
     });
 
@@ -621,6 +631,10 @@ async function handleMessage(ws, type, payload) {
       if (reportedWinner === undefined) return true;
 
       room.finishReports.set(player.id, reportedWinner);
+      if (payload.summary && typeof payload.summary === "object") {
+        if (!room.reportedSummaries) room.reportedSummaries = new Map();
+        room.reportedSummaries.set(player.id, payload.summary);
+      }
 
       if (reportedWinner !== null && reportedWinner !== member.team) {
         await settleBattleRoom(room.roomId, {

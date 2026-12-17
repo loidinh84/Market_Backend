@@ -167,11 +167,12 @@ export async function startMatch({
   };
 }
 
-export async function finishMatch({ matchId, playerId, result }) {
+export async function finishMatch({ matchId, playerId, result, summary = null }) {
   return matchRepo.finishMatchInTx({
     matchId,
     playerId,
     result,
+    summary,
     computeOutcomeFn: computeMatchOutcome,
   });
 }
@@ -214,6 +215,15 @@ export async function getMatchHistory({ playerId, page = 1, limit = 20 }) {
 
       const opponents = participants.filter((p) => p.team !== row.team);
 
+      const savedSummary =
+        row.matches.custom_config &&
+        typeof row.matches.custom_config === "object" &&
+        !Array.isArray(row.matches.custom_config) &&
+        row.matches.custom_config.summary &&
+        typeof row.matches.custom_config.summary === "object"
+          ? row.matches.custom_config.summary
+          : null;
+
       return {
         matchId: row.match_id,
         playType: row.matches.play_type,
@@ -230,6 +240,7 @@ export async function getMatchHistory({ playerId, page = 1, limit = 20 }) {
         rpDelta: row.rp_delta,
         loadout: row.loadout,
         durationSeconds,
+        summary: savedSummary,
         participants,
         opponents,
         startedAt,
