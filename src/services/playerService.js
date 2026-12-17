@@ -4,6 +4,7 @@ import * as friendRepo from "../repositories/friendRepository.js";
 import * as matchRepo from "../repositories/matchRepository.js";
 import { validateDisplayName } from "../utils/chatModeration.js";
 import { isPlayerOnline, syncOnlinePlayerProfile } from "../realtime/wsServer.js";
+import { notifyCustomRoomPlayerUpdated } from "../realtime/matchmakingManager.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 
 const RANK_REQUIRED_LEVEL = 10;
@@ -80,9 +81,10 @@ const DEFAULT_GIFTCODES = {
 };
 
 export async function getProfile(playerId) {
-  const [player, privacySettings] = await Promise.all([
+  const [player, privacySettings, avatarFrameIndex] = await Promise.all([
     playerRepo.findFullProfileById(playerId),
     playerRepo.getPlayerPrivacySettings(playerId),
+    playerRepo.getPlayerAvatarFrameIndex(playerId),
   ]);
 
   if (!player || !player.users) {
@@ -110,6 +112,7 @@ export async function getProfile(playerId) {
       playerCode: player.player_code,
       displayName: player.display_name,
       avatarStyleIndex: player.avatar_style_index,
+      avatarFrameIndex,
       level: player.level,
       exp: player.exp,
       expToNextLevel: 500 + player.level * 125,
@@ -188,6 +191,7 @@ export async function renamePlayer(playerId, newDisplayName) {
   }
 
   syncOnlinePlayerProfile(playerId, { displayName: result.displayName });
+  notifyCustomRoomPlayerUpdated(playerId);
   return result;
 }
 
@@ -202,6 +206,11 @@ export async function selectCharacter(playerId, characterId) {
     playerId,
     characterId,
   );
+
+  syncOnlinePlayerProfile(playerId, {
+    selectedCharacterId: updated.selected_character_id,
+  });
+  notifyCustomRoomPlayerUpdated(playerId);
 
   return { selectedCharacterId: updated.selected_character_id };
 }
@@ -252,15 +261,46 @@ export async function equipSkin(playerId, skinId) {
   return { equippedSkinId: updated.equipped_skin_id };
 }
 
-export async function updateAvatar(playerId, avatarStyleIndex) {
-  const updated = await playerRepo.updateAvatarStyleIndex(
-    playerId,
-    avatarStyleIndex,
-  );
-  syncOnlinePlayerProfile(playerId, {
-    avatarStyleIndex: updated.avatar_style_index,
-  });
-  return { avatarStyleIndex: updated.avatar_style_index };
+export async function updateAvatar(
+  playerId,
+  avatarStyleIndex,
+  avatarFrameIndex,
+) {
+  let finalStyleIndex = avatarStyleIndex;
+  let finalFrameIndex = avatarFrameIndex;
+
+  if (avatarStyleIndex !== undefined) {
+    const updated = await playerRepo.updateAvatarStyleIndex(
+      playerId,
+      avatarStyleIndex,
+    );
+    finalStyleIndex = updated.avatar_style_index;
+    syncOnlinePlayerProfile(playerId, {
+      avatarStyleIndex: finalStyleIndex,
+    });
+  } else {
+    const existing = await playerRepo.findFullProfileById(playerId);
+    finalStyleIndex = existing?.avatar_style_index ?? 0;
+  }
+
+  if (avatarFrameIndex !== undefined) {
+    finalFrameIndex = await playerRepo.upsertPlayerAvatarFrameIndex(
+      playerId,
+      avatarFrameIndex,
+    );
+    syncOnlinePlayerProfile(playerId, {
+      avatarFrameIndex: finalFrameIndex,
+    });
+  } else {
+    finalFrameIndex = await playerRepo.getPlayerAvatarFrameIndex(playerId);
+  }
+
+  notifyCustomRoomPlayerUpdated(playerId);
+
+  return {
+    avatarStyleIndex: finalStyleIndex,
+    avatarFrameIndex: finalFrameIndex,
+  };
 }
 
 export async function redeemGiftcode(playerId, rawCode) {
@@ -370,11 +410,12 @@ export async function getPublicProfile(viewerId, targetIdOrCode) {
   }
 
   const isSelf = target.id === viewerId;
-  const [privacy, friendship] = await Promise.all([
+  const [privacy, friendship, avatarFrameIndex] = await Promise.all([
     playerRepo.getPlayerPrivacySettings(target.id),
     isSelf
       ? Promise.resolve(null)
       : friendRepo.findFriendshipPair(viewerId, target.id),
+    playerRepo.getPlayerAvatarFrameIndex(target.id),
   ]);
 
   const relationship = mapPublicRelationship(friendship, viewerId, isSelf);
@@ -441,6 +482,7 @@ export async function getPublicProfile(viewerId, targetIdOrCode) {
     playerCode: target.player_code,
     displayName: target.display_name,
     avatarStyleIndex: target.avatar_style_index,
+    avatarFrameIndex,
     level: target.level,
     isOnline: online,
     isInMatch: online ? isPlayerInBattle(target.id) : false,

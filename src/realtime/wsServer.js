@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import prisma from "../config/db.js";
 import { verifyAccessToken } from "../utils/token.js";
+import { getPlayerAvatarFrameIndex } from "../repositories/playerRepository.js";
 
 const onlinePlayers = new Map();
 const messageHandlers = [];
@@ -84,6 +85,8 @@ export function syncOnlinePlayerProfile(playerId, patch = {}) {
   const allowedKeys = [
     "displayName",
     "avatarStyleIndex",
+    "avatarFrameIndex",
+    "selectedCharacterId",
     "level",
     "rankTier",
     "rankPoints",
@@ -264,12 +267,19 @@ export function initWebSocketServer(httpServer) {
       prevSocket.close(4002, "Replaced by newer connection");
     }
 
+    let avatarFrameIndex = 0;
+    try {
+      avatarFrameIndex = await getPlayerAvatarFrameIndex(user.players.id);
+    } catch {}
+
     registeredUserId = user.id;
     ws.player = {
       id: user.players.id,
       playerCode: user.players.player_code,
       displayName: user.players.display_name,
       avatarStyleIndex: user.players.avatar_style_index,
+      avatarFrameIndex,
+      selectedCharacterId: user.players.selected_character_id ?? 0,
       level: user.players.level,
       rankTier: user.players.rank_tier,
       rankPoints: user.players.rank_points,

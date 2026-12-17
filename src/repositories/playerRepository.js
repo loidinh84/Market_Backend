@@ -603,6 +603,53 @@ export async function upsertPlayerPrivacySettings(playerId, partial) {
   return merged;
 }
 
+let cosmeticsTableEnsured = false;
+
+async function ensureCosmeticsTable() {
+  if (cosmeticsTableEnsured) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS player_cosmetics (
+      player_id UUID PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+      avatar_frame_index INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  cosmeticsTableEnsured = true;
+}
+
+export async function getPlayerAvatarFrameIndex(playerId) {
+  try {
+    await ensureCosmeticsTable();
+    const rows = await prisma.$queryRaw`
+      SELECT avatar_frame_index
+      FROM player_cosmetics
+      WHERE player_id = ${playerId}::uuid
+      LIMIT 1
+    `;
+    if (!rows || rows.length === 0) return 0;
+    const raw = Number(rows[0].avatar_frame_index ?? 0);
+    return Number.isInteger(raw) && raw >= 0 && raw <= 15 ? raw : 0;
+  } catch (err) {
+    console.error(
+      "[Cosmetics] getPlayerAvatarFrameIndex fallback:",
+      err?.message || err,
+    );
+    return 0;
+  }
+}
+
+export async function upsertPlayerAvatarFrameIndex(playerId, avatarFrameIndex) {
+  await ensureCosmeticsTable();
+  const clamped = Math.max(0, Math.min(15, Math.trunc(Number(avatarFrameIndex) || 0)));
+  await prisma.$executeRaw`
+    INSERT INTO player_cosmetics (player_id, avatar_frame_index, updated_at)
+    VALUES (${playerId}::uuid, ${clamped}, NOW())
+    ON CONFLICT (player_id)
+    DO UPDATE SET avatar_frame_index = EXCLUDED.avatar_frame_index, updated_at = NOW()
+  `;
+  return clamped;
+}
+
 export function findPublicPlayerTarget(targetIdOrCode) {
   const clean = String(targetIdOrCode ?? "").trim();
   if (!clean) return Promise.resolve(null);
