@@ -3,6 +3,10 @@ import { AppError } from "../utils/appError.js";
 import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
 import { applyPartyFriendBonus } from "../services/matchService.js";
+import {
+  addPairAffinity,
+  AFFINITY_MATCH_2V2_DELTA,
+} from "../services/affinityService.js";
 
 const RANK_TIERS_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -798,6 +802,33 @@ export function settlePvpMatchInTx({
             ),
           },
         });
+      }
+
+      if (match.team_mode === "2v2") {
+        const teamRealPlayers = new Map();
+        for (const p of participants) {
+          if (p.is_spectator || !p.player_id) continue;
+          if (!teamRealPlayers.has(p.team)) teamRealPlayers.set(p.team, []);
+          teamRealPlayers.get(p.team).push(p.player_id);
+        }
+
+        for (const memberIds of teamRealPlayers.values()) {
+          if (memberIds.length !== 2) continue;
+          try {
+            await addPairAffinity({
+              playerA: memberIds[0],
+              playerB: memberIds[1],
+              pointsDelta: AFFINITY_MATCH_2V2_DELTA,
+              matchesDelta: 1,
+              tx,
+            });
+          } catch (err) {
+            console.error(
+              "[matchRepository] Failed to add 2v2 pair affinity:",
+              err,
+            );
+          }
+        }
       }
 
       return {

@@ -2,6 +2,7 @@ import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
+import { getPairAffinitiesForPlayer } from "./affinityService.js";
 
 function formatPeer(p) {
   const online = isPlayerOnline(p.id);
@@ -85,6 +86,22 @@ export async function getFriendsOverview(playerId) {
       }
     } else if (row.status === "blocked" && row.requested_by === playerId) {
       blocked.push(entry);
+    }
+  }
+
+  if (friends.length > 0) {
+    const acceptedFriendIds = friends.map((f) => f.playerId);
+    const affinityMap = await getPairAffinitiesForPlayer(
+      playerId,
+      acceptedFriendIds,
+    );
+    for (const friend of friends) {
+      const affinity = affinityMap.get(friend.playerId) ?? {
+        affinityPoints: 0,
+        affinityLevel: 0,
+      };
+      friend.affinityPoints = affinity.affinityPoints;
+      friend.affinityLevel = affinity.affinityLevel;
     }
   }
 

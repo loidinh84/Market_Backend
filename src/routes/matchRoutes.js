@@ -7,6 +7,7 @@ const router = Router();
 router.use(requireAuth);
 router.post("/start", matchController.startMatch);
 router.post("/:matchId/finish", matchController.finishMatch);
+router.post("/:matchId/like", matchController.likeMatchPlayer);
 router.get("/history", matchController.getHistory);
 
 export default router;
