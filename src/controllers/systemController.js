@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import * as systemService from "../services/systemService.js";
 import * as pushNotificationService from "../services/pushNotificationService.js";
+import { broadcastToAll, getOnlineCount, isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
+import { forceTerminateBattleRoom } from "../realtime/battleRoomManager.js";
 import { AppError } from "../utils/appError.js";
 
 const broadcastNotificationSchema = z.object({
@@ -49,6 +51,11 @@ function hasValidAdminKey(req) {
   return crypto.timingSafeEqual(expectedBuf, providedBuf);
 }
 
+export function onlineStats(req, res) {
+  if (!hasValidAdminKey(req)) throw new AppError("Không có quyền xem thống kê trực tuyến!", 403);
+  res.json({ success: true, data: { onlineCount: getOnlineCount() } });
+}
+
 export async function bootstrap(req, res) {
   const data = await systemService.getBootstrap();
   res.status(200).json({ success: true, data });
@@ -60,20 +67,101 @@ export async function broadcastNotification(req, res) {
   }
 
   const payload = broadcastNotificationSchema.parse(req.body);
-  const result = await pushNotificationService.broadcastToAllPlayers(payload);
+  const wsSentCount = broadcastToAll("admin_notice", {
+    title: payload.title,
+    body: payload.body,
+    category: payload.category,
+    giftcode: payload.data?.giftcode || null,
+    sentAt: new Date().toISOString(),
+  });
 
-  if (!result.ok) {
-    if (result.skipped) {
-      throw new AppError(
-        "Máy chủ chưa cấu hình khóa Firebase (FIREBASE_SERVICE_ACCOUNT_JSON)!",
-        503,
-      );
-    }
+  const pushResult = await pushNotificationService.broadcastToAllPlayers(payload);
+
+  if (!pushResult.ok && !pushResult.skipped) {
     throw new AppError(
-      `Gửi thông báo FCM thất bại: ${result.message || result.errorCode || "Lỗi không xác định"}`,
+      `Gửi thông báo FCM thất bại: ${pushResult.message || pushResult.errorCode || "Lỗi không xác định"}`,
       502,
     );
   }
 
+  res.status(200).json({
+    success: true,
+    data: {
+      wsSentCount,
+      push: pushResult,
+    },
+  });
+}
+
+const notifyPlayerSchema = z.object({
+  playerId: z.string().uuid("playerId không hợp lệ!"),
+  title: z.string().trim().min(1).max(100).default("Thông báo từ Ban Quản Trị"),
+  body: z.string().trim().min(1).max(300),
+  category: z.string().trim().max(40).optional().default("admin_balance"),
+  currency: z.string().trim().max(32).optional(),
+  delta: z.number().optional(),
+  reason: z.string().trim().max(150).optional(),
+  balance: z
+    .object({
+      coins: z.union([z.number(), z.string()]).optional(),
+      rau: z.union([z.number(), z.string()]).optional(),
+      gacha_tickets: z.number().optional(),
+    })
+    .optional(),
+});
+
+export async function notifyPlayer(req, res) {
+  if (!hasValidAdminKey(req)) {
+    throw new AppError("Không có quyền gửi thông báo tới người chơi!", 403);
+  }
+
+  const payload = notifyPlayerSchema.parse(req.body);
+  const online = isPlayerOnline(payload.playerId);
+  const wsSent = sendToPlayer(payload.playerId, "admin_notice", {
+    title: payload.title,
+    body: payload.body,
+    category: payload.category,
+    currency: payload.currency ?? null,
+    delta: payload.delta ?? null,
+    reason: payload.reason ?? null,
+    balance: payload.balance ?? null,
+    sentAt: new Date().toISOString(),
+  });
+
+  let push = { sent: 0, skipped: true, reason: "not_attempted" };
+  try {
+    push = await pushNotificationService.notifyPlayerDirect({
+      playerId: payload.playerId,
+      title: payload.title,
+      body: payload.body,
+      category: payload.category,
+      skipIfOnline: wsSent,
+      data: {
+        currency: payload.currency ?? "",
+        delta: payload.delta !== undefined ? String(payload.delta) : "",
+      },
+    });
+  } catch (err) {
+    push = { sent: 0, error: err.message };
+  }
+
+  res.status(200).json({
+    success: true,
+    data: { online, wsSent, push },
+  });
+}
+
+export async function forceCloseMatch(req, res) {
+  if (!hasValidAdminKey(req)) {
+    throw new AppError("Không có quyền ngắt trận đấu!", 403);
+  }
+  const matchId = String(req.params.matchId || "").trim();
+  if (!matchId) {
+    throw new AppError("Thiếu matchId!", 400);
+  }
+  const reason =
+    String(req.body?.reason || "").trim() ||
+    "Trận đấu đã bị Ban Quản Trị ngắt.";
+  const result = forceTerminateBattleRoom(matchId, reason);
   res.status(200).json({ success: true, data: result });
 }

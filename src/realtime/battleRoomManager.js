@@ -880,6 +880,37 @@ function handleDisconnect(playerId) {
   room.disconnectTimers.set(playerId, timer);
 }
 
+export function forceTerminateBattleRoom(
+  matchId,
+  reason = "Trận đấu đã bị Ban Quản Trị ngắt.",
+) {
+  const room = battleRooms.get(matchId);
+  if (!room) {
+    return { found: false, notifiedPlayers: 0 };
+  }
+  room.settling = true;
+  room.phase = "ended";
+  let notifiedPlayers = 0;
+  for (const m of room.players) {
+    const sent = sendToPlayer(m.player.id, "battle_ended", {
+      roomId: room.roomId,
+      matchId: room.matchId,
+      winnerTeam: null,
+      reason: "admin_terminated",
+      message: reason,
+    });
+    sendToPlayer(m.player.id, "admin_notice", {
+      title: "Trận đấu đã bị ngắt",
+      body: reason,
+      category: "admin_match_close",
+      sentAt: new Date().toISOString(),
+    });
+    if (sent) notifiedPlayers += 1;
+  }
+  cleanupBattleRoom(room);
+  return { found: true, notifiedPlayers };
+}
+
 export function initBattleRooms() {
   registerMessageHandler(handleMessage);
   registerConnectHandler(handleConnect);
