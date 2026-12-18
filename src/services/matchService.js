@@ -87,6 +87,52 @@ export function computeMatchOutcome({ playType, result, player, rankTiers }) {
   };
 }
 
+export function applyPartyFriendBonus(outcome, isFriendDuo) {
+  if (!outcome || typeof outcome !== "object") {
+    return outcome;
+  }
+
+  const baseCoins = Number(outcome.coinsDelta ?? 0);
+  const baseExp = Number(outcome.expDelta ?? 0);
+
+  if (!isFriendDuo || (baseCoins <= 0 && baseExp <= 0)) {
+    return {
+      ...outcome,
+      partyBonusApplied: false,
+      partyBonusCoins: 0,
+      partyBonusExp: 0,
+    };
+  }
+
+  const boostedCoins = baseCoins > 0 ? Math.round(baseCoins * 1.2) : baseCoins;
+  const boostedExp = baseExp > 0 ? Math.round(baseExp * 1.15) : baseExp;
+  const partyBonusCoins = Math.max(0, boostedCoins - baseCoins);
+  const partyBonusExp = Math.max(0, boostedExp - baseExp);
+
+  let levelPatch = {};
+  if (
+    partyBonusExp > 0 &&
+    Number.isFinite(outcome.nextLevel) &&
+    Number.isFinite(outcome.nextExp)
+  ) {
+    levelPatch = applyExpProgress(
+      outcome.nextLevel,
+      outcome.nextExp,
+      partyBonusExp,
+    );
+  }
+
+  return {
+    ...outcome,
+    coinsDelta: boostedCoins,
+    expDelta: boostedExp,
+    ...levelPatch,
+    partyBonusApplied: true,
+    partyBonusCoins,
+    partyBonusExp,
+  };
+}
+
 export async function startMatch({
   playerId,
   playType,
