@@ -495,3 +495,33 @@ export async function broadcastToAllPlayers({
     channelId: NOTIFICATION_CHANNELS.EVENTS_SYSTEM,
   };
 }
+
+/**
+ * Thông báo trực tiếp từ Ban Quản Trị (cộng/trừ tiền, vật phẩm, cảnh báo) tới 1 người chơi cụ thể.
+ */
+export async function notifyPlayerDirect({
+  playerId,
+  title,
+  body,
+  category = "admin_notice",
+  data = {},
+  skipIfOnline = false,
+}) {
+  if (skipIfOnline && isPlayerOnline(playerId)) {
+    return { sent: 0, skipped: true, reason: "player_online" };
+  }
+
+  return sendToPlayerDevices({
+    playerId,
+    title,
+    body,
+    channelId: NOTIFICATION_CHANNELS.EVENTS_SYSTEM,
+    collapseKey: `admin_${category}`,
+    data: {
+      ...data,
+      type: "admin_notice",
+      category,
+      route: "lobby",
+    },
+  });
+}
