@@ -2,6 +2,11 @@ import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
 import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
+import { applyPartyFriendBonus } from "../services/matchService.js";
+import {
+  addPairAffinity,
+  AFFINITY_MATCH_2V2_DELTA,
+} from "../services/affinityService.js";
 
 const RANK_TIERS_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -566,6 +571,7 @@ export function settlePvpMatchInTx({
   leaverPlayerIds = [],
   summary = null,
   computeOutcomeFn,
+  applyPartyBonusFn = applyPartyFriendBonus,
 }) {
   const leaverSet = new Set(leaverPlayerIds);
 
@@ -617,6 +623,49 @@ export function settlePvpMatchInTx({
         leaverSet.size > 0 || durationMs >= MIN_REWARD_DURATION_MS;
       const isCountedMatch = match.play_type !== "Custom";
 
+      const friendDuoPlayerIds = new Set();
+      if (match.team_mode === "2v2") {
+        const teamGroups = new Map();
+        for (const p of participants) {
+          if (!teamGroups.has(p.team)) teamGroups.set(p.team, []);
+          teamGroups.get(p.team).push(p.player_id);
+        }
+
+        const pairFilters = [];
+        for (const memberIds of teamGroups.values()) {
+          if (memberIds.length < 2) continue;
+          for (let i = 0; i < memberIds.length; i += 1) {
+            for (let j = i + 1; j < memberIds.length; j += 1) {
+              const a = memberIds[i].toLowerCase();
+              const b = memberIds[j].toLowerCase();
+              const [playerLow, playerHigh] = a < b ? [a, b] : [b, a];
+              pairFilters.push({
+                player_low: playerLow,
+                player_high: playerHigh,
+              });
+            }
+          }
+        }
+
+        if (pairFilters.length > 0) {
+          const acceptedFriendships = await tx.friendships.findMany({
+            where: {
+              status: "accepted",
+              OR: pairFilters,
+            },
+            select: {
+              player_low: true,
+              player_high: true,
+            },
+          });
+
+          for (const f of acceptedFriendships) {
+            friendDuoPlayerIds.add(f.player_low.toLowerCase());
+            friendDuoPlayerIds.add(f.player_high.toLowerCase());
+          }
+        }
+      }
+
       const resultsByPlayerId = {};
 
       for (const p of participants) {
@@ -636,7 +685,7 @@ export function settlePvpMatchInTx({
           rankTiers,
         });
 
-        const outcome = grantRewards
+        const baseOutcome = grantRewards
           ? rawOutcome
           : {
               ...rawOutcome,
@@ -650,6 +699,9 @@ export function settlePvpMatchInTx({
               nextRankTier: player.rank_tier,
               nextHighestRankTier: player.highest_rank_tier,
             };
+
+        const isFriendDuo = friendDuoPlayerIds.has(p.player_id.toLowerCase());
+        const outcome = applyPartyBonusFn(baseOutcome, isFriendDuo);
 
         await tx.match_participants.update({
           where: {
@@ -715,6 +767,9 @@ export function settlePvpMatchInTx({
             rauDelta: outcome.rauDelta,
             expDelta: outcome.expDelta,
             rpDelta: outcome.rpDelta,
+            partyBonusApplied: Boolean(outcome.partyBonusApplied),
+            partyBonusCoins: outcome.partyBonusCoins ?? 0,
+            partyBonusExp: outcome.partyBonusExp ?? 0,
           },
           progression: {
             level: outcome.nextLevel,
@@ -747,6 +802,33 @@ export function settlePvpMatchInTx({
             ),
           },
         });
+      }
+
+      if (match.team_mode === "2v2") {
+        const teamRealPlayers = new Map();
+        for (const p of participants) {
+          if (p.is_spectator || !p.player_id) continue;
+          if (!teamRealPlayers.has(p.team)) teamRealPlayers.set(p.team, []);
+          teamRealPlayers.get(p.team).push(p.player_id);
+        }
+
+        for (const memberIds of teamRealPlayers.values()) {
+          if (memberIds.length !== 2) continue;
+          try {
+            await addPairAffinity({
+              playerA: memberIds[0],
+              playerB: memberIds[1],
+              pointsDelta: AFFINITY_MATCH_2V2_DELTA,
+              matchesDelta: 1,
+              tx,
+            });
+          } catch (err) {
+            console.error(
+              "[matchRepository] Failed to add 2v2 pair affinity:",
+              err,
+            );
+          }
+        }
       }
 
       return {
