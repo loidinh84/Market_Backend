@@ -1,7 +1,75 @@
 import { AppError } from "../utils/appError.js";
 import * as playerRepo from "../repositories/playerRepository.js";
 import { validateDisplayName } from "../utils/chatModeration.js";
-import { syncOnlinePlayerProfile } from "../realtime/wsServer.js";
+import { isPlayerOnline, syncOnlinePlayerProfile } from "../realtime/wsServer.js";
+import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
+import { getPairAffinitiesForPlayer } from "./affinityService.js";
+import {
+  MAPS_2V2_ONLY_IDS,
+  ensureRequiredMaps,
+  isMapAllowedForTeamMode,
+} from "../utils/mapCatalog.js";
+
+const DEFAULT_PRIVACY_SETTINGS = {
+  publicProfile: true,
+  showMatchHistory: true,
+  showRankStats: true,
+  showCharacters: true,
+  allowFriendRequests: true,
+};
+
+function normalizePrivacySettings(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_PRIVACY_SETTINGS };
+  }
+  return {
+    publicProfile: raw.publicProfile !== false,
+    showMatchHistory: raw.showMatchHistory !== false,
+    showRankStats: raw.showRankStats !== false,
+    showCharacters: raw.showCharacters !== false,
+    allowFriendRequests: raw.allowFriendRequests !== false,
+  };
+}
+
+export function computeUnlockedSquadSlots({
+  level = 1,
+  totalWins = 0,
+  rankTier = 0,
+  highestRankTier = 0,
+  ownedCharsCount = 1,
+  claimKeys = new Set(),
+}) {
+  const bestRank = Math.max(Number(rankTier) || 0, Number(highestRankTier) || 0);
+  const unlockChar4 =
+    claimKeys.has("squad_char_slot_4") || level >= 15 || totalWins >= 10;
+  const unlockChar5 =
+    claimKeys.has("squad_char_slot_5") || bestRank >= 3 || totalWins >= 25;
+  const unlockItem4 =
+    claimKeys.has("squad_item_slot_4") || level >= 12 || ownedCharsCount >= 4;
+
+  const newClaimKeys = [];
+  if (unlockChar4 && !claimKeys.has("squad_char_slot_4"))
+    newClaimKeys.push("squad_char_slot_4");
+  if (unlockChar5 && !claimKeys.has("squad_char_slot_5"))
+    newClaimKeys.push("squad_char_slot_5");
+  if (unlockItem4 && !claimKeys.has("squad_item_slot_4"))
+    newClaimKeys.push("squad_item_slot_4");
+
+  let unlockedCharSlots = 3;
+  if (unlockChar4) unlockedCharSlots = 4;
+  if (unlockChar4 && unlockChar5) unlockedCharSlots = 5;
+  // Cho phép hiển thị đúng cả khi chỉ mới mở ô 5 hoặc ô 4: backend trả kèm mảng flags
+  const unlockedItemSlots = unlockItem4 ? 4 : 3;
+
+  return {
+    unlockedCharSlots,
+    unlockedItemSlots,
+    charSlot4Unlocked: unlockChar4,
+    charSlot5Unlocked: unlockChar5,
+    itemSlot4Unlocked: unlockItem4,
+    newClaimKeys,
+  };
+}
 
 const RANK_REQUIRED_LEVEL = 10;
 const DAILY_LOGIN_PREFIX = "daily_login_day_";
@@ -88,6 +156,36 @@ export async function getProfile(playerId) {
   }
 
   const prefs = player.player_match_preferences;
+  const claimKeysSet = new Set(
+    player.player_one_time_claims.map((c) => c.claim_key),
+  );
+  const squadUnlock = computeUnlockedSquadSlots({
+    level: player.level,
+    totalWins: player.total_wins,
+    rankTier: player.rank_tier,
+    highestRankTier: player.highest_rank_tier,
+    ownedCharsCount: player.player_characters.length,
+    claimKeys: claimKeysSet,
+  });
+  if (squadUnlock.newClaimKeys.length > 0) {
+    await playerRepo
+      .ensureOneTimeClaims(playerId, squadUnlock.newClaimKeys)
+      .catch(() => {});
+    for (const k of squadUnlock.newClaimKeys) claimKeysSet.add(k);
+  }
+  const [privacyConfig, frameConfig] = await Promise.all([
+    playerRepo
+      .findAppConfigByKey(`player_privacy:${playerId}`)
+      .catch(() => null),
+    playerRepo
+      .findAppConfigByKey(`player_avatar_frame:${playerId}`)
+      .catch(() => null),
+  ]);
+  const privacySettings = normalizePrivacySettings(privacyConfig?.value);
+  const avatarFrameIndex =
+    frameConfig?.value && Number.isInteger(Number(frameConfig.value.frameIndex))
+      ? Math.max(0, Number(frameConfig.value.frameIndex))
+      : 0;
 
   return {
     user: {
@@ -104,6 +202,7 @@ export async function getProfile(playerId) {
       playerCode: player.player_code,
       displayName: player.display_name,
       avatarStyleIndex: player.avatar_style_index,
+      avatarFrameIndex,
       level: player.level,
       exp: player.exp,
       expToNextLevel: 500 + player.level * 125,
@@ -142,14 +241,13 @@ export async function getProfile(playerId) {
         }
       : null,
 
-    oneTimeClaims: player.player_one_time_claims.map((c) => c.claim_key),
+    oneTimeClaims: Array.from(claimKeysSet),
+    unlockedCharSlots: squadUnlock.unlockedCharSlots,
+    unlockedItemSlots: squadUnlock.unlockedItemSlots,
+    privacySettings,
     needsInitialNameSetup:
-      player.player_one_time_claims.some(
-        (c) => c.claim_key === "onboarding_name_pending",
-      ) &&
-      !player.player_one_time_claims.some(
-        (c) => c.claim_key === "onboarding_name_set",
-      ),
+      claimKeysSet.has("onboarding_name_pending") &&
+      !claimKeysSet.has("onboarding_name_set"),
     dailyLogin: buildDailyLoginState(player.player_one_time_claims),
     seasonRewardClaims: player.season_reward_claims.map((c) => ({
       seasonId: c.season_id,
@@ -200,6 +298,10 @@ export async function selectCharacter(playerId, characterId) {
 }
 
 export async function updateMatchPreferences(playerId, prefs) {
+  if (MAPS_2V2_ONLY_IDS.has(prefs.mapId)) {
+    await ensureRequiredMaps().catch(() => {});
+  }
+
   const [player, map] = await Promise.all([
     playerRepo.findPlayerSummaryById(playerId),
     playerRepo.findMapById(prefs.mapId),
@@ -211,6 +313,15 @@ export async function updateMatchPreferences(playerId, prefs) {
 
   if (!map || map.is_coming_soon) {
     throw new AppError("Bản đồ sắp ra mắt, vui lòng chờ nhé!", 400);
+  }
+
+  if (!isMapAllowedForTeamMode(prefs.mapId, prefs.teamMode)) {
+    throw new AppError(
+      prefs.teamMode === "2v2"
+        ? "Bản đồ này chỉ dành cho chế độ 1v1, vui lòng chọn bản đồ 2v2!"
+        : "Bản đồ này chỉ dành cho chế độ 2v2!",
+      400,
+    );
   }
 
   if (prefs.playType === "Ranked") {
@@ -245,15 +356,44 @@ export async function equipSkin(playerId, skinId) {
   return { equippedSkinId: updated.equipped_skin_id };
 }
 
-export async function updateAvatar(playerId, avatarStyleIndex) {
+export async function updateAvatar(
+  playerId,
+  avatarStyleIndex,
+  avatarFrameIndex = undefined,
+) {
   const updated = await playerRepo.updateAvatarStyleIndex(
     playerId,
     avatarStyleIndex,
   );
+
+  let savedFrameIndex = 0;
+  if (Number.isInteger(avatarFrameIndex) && avatarFrameIndex >= 0) {
+    savedFrameIndex = avatarFrameIndex;
+    await playerRepo
+      .upsertAppConfig(`player_avatar_frame:${playerId}`, {
+        frameIndex: savedFrameIndex,
+      })
+      .catch(() => {});
+  } else {
+    const existingFrame = await playerRepo
+      .findAppConfigByKey(`player_avatar_frame:${playerId}`)
+      .catch(() => null);
+    if (
+      existingFrame?.value &&
+      Number.isInteger(Number(existingFrame.value.frameIndex))
+    ) {
+      savedFrameIndex = Math.max(0, Number(existingFrame.value.frameIndex));
+    }
+  }
+
   syncOnlinePlayerProfile(playerId, {
     avatarStyleIndex: updated.avatar_style_index,
+    avatarFrameIndex: savedFrameIndex,
   });
-  return { avatarStyleIndex: updated.avatar_style_index };
+  return {
+    avatarStyleIndex: updated.avatar_style_index,
+    avatarFrameIndex: savedFrameIndex,
+  };
 }
 
 export async function redeemGiftcode(playerId, rawCode) {
@@ -338,4 +478,152 @@ export async function claimDailyLogin(playerId) {
     rewardsTable: DAILY_LOGIN_REWARDS,
     buildStateFn: buildDailyLoginState,
   });
+}
+
+export async function updatePrivacySettings(playerId, settings) {
+  const normalized = normalizePrivacySettings(settings);
+  await playerRepo.upsertAppConfig(`player_privacy:${playerId}`, normalized);
+  return { privacySettings: normalized };
+}
+
+export async function getPublicProfile(viewerId, targetIdOrCode) {
+  const target = await playerRepo.findPublicProfileTarget(targetIdOrCode);
+  if (!target || !target.users || target.users.status !== "active") {
+    throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
+  }
+
+  const isSelf = viewerId === target.id;
+  const [privacyRow, friendship, affinityMap, frameRow] = await Promise.all([
+    playerRepo
+      .findAppConfigByKey(`player_privacy:${target.id}`)
+      .catch(() => null),
+    isSelf
+      ? Promise.resolve(null)
+      : playerRepo.findFriendshipBetween(viewerId, target.id).catch(() => null),
+    isSelf
+      ? Promise.resolve(new Map())
+      : getPairAffinitiesForPlayer(viewerId, [target.id]).catch(() => new Map()),
+    playerRepo
+      .findAppConfigByKey(`player_avatar_frame:${target.id}`)
+      .catch(() => null),
+  ]);
+
+  const privacy = normalizePrivacySettings(privacyRow?.value);
+  let relationship = "none";
+  if (isSelf) {
+    relationship = "self";
+  } else if (friendship && friendship.status !== "rejected") {
+    if (friendship.status === "accepted") relationship = "friend";
+    else if (friendship.status === "blocked") relationship = "blocked";
+    else {
+      relationship =
+        friendship.requested_by === viewerId
+          ? "pending_sent"
+          : "pending_received";
+    }
+  }
+
+  const affinity = affinityMap.get(target.id) ?? {
+    affinityPoints: 0,
+    affinityLevel: 0,
+  };
+
+  const isProfileHidden = !isSelf && !privacy.publicProfile;
+  const isRankHidden = isProfileHidden || (!isSelf && !privacy.showRankStats);
+  const isCharactersHidden =
+    isProfileHidden || (!isSelf && !privacy.showCharacters);
+  const isHistoryHidden =
+    isProfileHidden || (!isSelf && !privacy.showMatchHistory);
+
+  const online = isPlayerOnline(target.id);
+  const inMatch = online ? isPlayerInBattle(target.id) : false;
+
+  let recentMatches = [];
+  if (!isHistoryHidden) {
+    const rows = await playerRepo
+      .findRecentMatchesForPublicProfile(target.id, 10)
+      .catch(() => []);
+    recentMatches = rows.map((row) => {
+      const m = row.matches;
+      const opponents = (m?.match_participants ?? []).filter(
+        (p) => p.team !== row.team,
+      );
+      const opponentName =
+        opponents.length > 0
+          ? opponents.map((o) => o.players?.display_name || "Đối thủ").join(" & ")
+          : "Máy";
+      const started = m?.started_at ? new Date(m.started_at) : null;
+      const ended = m?.ended_at ? new Date(m.ended_at) : null;
+      const durationSeconds =
+        started && ended
+          ? Math.max(0, Math.round((ended.getTime() - started.getTime()) / 1000))
+          : null;
+      return {
+        matchId: row.match_id,
+        playType: m?.play_type ?? "Normal",
+        teamMode: m?.team_mode ?? "1v1",
+        mapId: m?.map_id ?? "",
+        mapName: m?.maps?.name ?? "Làng Chợ",
+        result: row.result ?? "draw",
+        rpDelta: row.rp_delta ?? 0,
+        durationSeconds,
+        opponentName,
+        startedAt: started ? started.toISOString() : "",
+      };
+    });
+  }
+
+  const totalMatches = Number(target.total_matches) || 0;
+  const totalWins = Number(target.total_wins) || 0;
+  const winRate =
+    totalMatches > 0 ? Math.round((totalWins * 100) / totalMatches) : 0;
+
+  const avatarFrameIndex =
+    frameRow?.value && Number.isInteger(Number(frameRow.value.frameIndex))
+      ? Number(frameRow.value.frameIndex)
+      : 0;
+
+  return {
+    id: target.id,
+    playerCode: target.player_code,
+    displayName: target.display_name,
+    avatarStyleIndex: target.avatar_style_index,
+    avatarFrameIndex,
+    level: target.level,
+    isOnline: online,
+    isInMatch: inMatch,
+    isSelf,
+    relationship,
+    affinityPoints: affinity.affinityPoints,
+    affinityLevel: affinity.affinityLevel,
+    privacy: {
+      isProfileHidden,
+      isRankHidden,
+      isCharactersHidden,
+      isHistoryHidden,
+      allowFriendRequests: privacy.allowFriendRequests,
+    },
+    rank: isRankHidden
+      ? null
+      : {
+          rankTier: target.rank_tier,
+          rankPoints: target.rank_points,
+          highestRankTier: target.highest_rank_tier,
+          totalMatches,
+          totalWins,
+          winRate,
+        },
+    selectedCharacterId: isCharactersHidden
+      ? null
+      : target.selected_character_id,
+    characters: isCharactersHidden
+      ? []
+      : target.player_characters.map((c) => ({
+          characterId: c.character_id,
+          damageLevel: c.damage_level,
+          healthLevel: c.health_level,
+          defenseLevel: c.defense_level,
+        })),
+    recentMatches,
+  };
 }

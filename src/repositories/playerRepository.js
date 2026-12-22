@@ -520,3 +520,84 @@ export async function claimDailyLoginRewardInTx({
     };
   });
 }
+
+export function upsertAppConfig(key, value) {
+  return prisma.app_config.upsert({
+    where: { key },
+    update: {
+      value,
+      updated_at: new Date(),
+    },
+    create: {
+      key,
+      value,
+      updated_at: new Date(),
+    },
+  });
+}
+
+export function ensureOneTimeClaims(playerId, claimKeys) {
+  if (!playerId || !Array.isArray(claimKeys) || claimKeys.length === 0) {
+    return Promise.resolve({ count: 0 });
+  }
+  return prisma.player_one_time_claims.createMany({
+    data: claimKeys.map((claim_key) => ({ player_id: playerId, claim_key })),
+    skipDuplicates: true,
+  });
+}
+
+export function findPublicProfileTarget(idOrCode) {
+  const clean = String(idOrCode ?? "").trim();
+  if (!clean) return Promise.resolve(null);
+  const isUuid =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      clean,
+    );
+  const where = isUuid ? { id: clean } : { player_code: clean.toUpperCase() };
+
+  return prisma.players.findUnique({
+    where,
+    include: {
+      users: { select: { status: true } },
+      player_characters: { orderBy: { character_id: "asc" } },
+    },
+  });
+}
+
+export function findFriendshipBetween(playerA, playerB) {
+  if (!playerA || !playerB || playerA === playerB) {
+    return Promise.resolve(null);
+  }
+  const [player_low, player_high] =
+    playerA < playerB ? [playerA, playerB] : [playerB, playerA];
+  return prisma.friendships.findUnique({
+    where: {
+      player_low_player_high: { player_low, player_high },
+    },
+  });
+}
+
+export function findRecentMatchesForPublicProfile(playerId, limit = 10) {
+  return prisma.match_participants.findMany({
+    where: {
+      player_id: playerId,
+      is_spectator: false,
+      matches: { ended_at: { not: null } },
+    },
+    orderBy: { matches: { started_at: "desc" } },
+    take: Math.min(20, Math.max(1, limit)),
+    include: {
+      matches: {
+        include: {
+          maps: { select: { id: true, name: true } },
+          match_participants: {
+            where: { is_spectator: false },
+            include: {
+              players: { select: { id: true, display_name: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+}

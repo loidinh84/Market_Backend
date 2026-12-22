@@ -10,6 +10,7 @@ import {
   isPlayerInBattle,
 } from "./realtime/battleRoomManager.js";
 import { startMaintenanceJobs } from "./utils/maintenanceJobs.js";
+import { ensureRequiredMaps } from "./utils/mapCatalog.js";
 
 const requiredEnv = [
   "PORT",
@@ -41,6 +42,9 @@ initMatchmaking({
 });
 initChatRealtime();
 const stopMaintenanceJobs = startMaintenanceJobs();
+ensureRequiredMaps().catch((err) => {
+  console.error("[startup] ensureRequiredMaps failed:", err);
+});
 
 let isShuttingDown = false;
 const SHUTDOWN_TIMEOUT_MS = 10 * 1000;

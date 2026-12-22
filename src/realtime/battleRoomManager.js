@@ -30,6 +30,7 @@ export const VALID_ACTIONS = new Set([
   "state_sync",
   "team_ping",
   "sticker",
+  "redirect_unit",
 ]);
 
 export function assignPlayerSlotIndices(players, teamMode = "1v1") {
@@ -434,6 +435,44 @@ export async function createBattleRoom({
 
 export function isPlayerInBattle(playerId) {
   return playerRoomId.has(playerId);
+}
+
+export function getActiveBattleRoomCount() {
+  return battleRooms.size;
+}
+
+export function forceCloseBattleByMatchId(
+  matchId,
+  reason = "Trận đấu đã bị Ban Quản Trị ngắt.",
+) {
+  const cleanId = String(matchId ?? "").trim();
+  if (!cleanId) {
+    return { found: false, notifiedPlayers: 0 };
+  }
+  let targetRoom = null;
+  for (const room of battleRooms.values()) {
+    if (String(room.matchId) === cleanId) {
+      targetRoom = room;
+      break;
+    }
+  }
+  if (!targetRoom) {
+    return { found: false, notifiedPlayers: 0 };
+  }
+  targetRoom.settling = true;
+  let notifiedPlayers = 0;
+  for (const m of targetRoom.players) {
+    const sent = sendToPlayer(m.player.id, "battle_ended", {
+      roomId: targetRoom.roomId,
+      matchId: targetRoom.matchId,
+      result: "draw",
+      reason,
+      forcedByAdmin: true,
+    });
+    if (sent) notifiedPlayers += 1;
+  }
+  cleanupBattleRoom(targetRoom);
+  return { found: true, roomId: targetRoom.roomId, notifiedPlayers };
 }
 
 export function getPlayerBattleTeamContext(playerId) {

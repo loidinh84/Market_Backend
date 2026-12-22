@@ -6,6 +6,8 @@ const router = Router();
 
 router.use(requireAuth);
 router.get("/profile", playerController.getProfile);
+router.patch("/privacy", playerController.updatePrivacy);
+router.get("/:targetIdOrCode/public-profile", playerController.getPublicProfile);
 router.patch("/name", playerController.rename);
 router.post("/initial-name", playerController.setInitialName);
 router.post("/daily-login/claim", playerController.claimDailyLogin);

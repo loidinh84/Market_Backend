@@ -1,6 +1,8 @@
 import prisma from "../config/db.js";
+import { ensureRequiredMaps } from "../utils/mapCatalog.js";
 
 export async function getBootstrapData() {
+  await ensureRequiredMaps().catch(() => {});
   const now = new Date();
 
   const [configs, characters, skins, items, maps, rankTiers, currentSeason] =

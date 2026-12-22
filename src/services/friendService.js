@@ -1,5 +1,6 @@
 import { AppError } from "../utils/appError.js";
 import * as friendRepo from "../repositories/friendRepository.js";
+import * as playerRepo from "../repositories/playerRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 import { getPairAffinitiesForPlayer } from "./affinityService.js";
@@ -118,14 +119,28 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     throw new AppError("Không thể tự gửi lời mời kết bạn cho chính mình!", 400);
   }
 
-  const [sender, target, existing] = await Promise.all([
+  const [sender, target, existing, targetPrivacy] = await Promise.all([
     friendRepo.findPlayerById(playerId),
     friendRepo.findPlayerById(targetPlayerId),
     friendRepo.findFriendshipPair(playerId, targetPlayerId),
+    playerRepo
+      .findAppConfigByKey(`player_privacy:${targetPlayerId}`)
+      .catch(() => null),
   ]);
 
   if (!target) {
     throw new AppError("Không tìm thấy người chơi này!", 404);
+  }
+
+  const allowRequests =
+    !targetPrivacy?.value ||
+    typeof targetPrivacy.value !== "object" ||
+    targetPrivacy.value.allowFriendRequests !== false;
+  if (!allowRequests && existing?.status !== "pending") {
+    throw new AppError(
+      "Người chơi này hiện đang tắt nhận lời mời kết bạn!",
+      403,
+    );
   }
 
   if (existing) {

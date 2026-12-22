@@ -149,6 +149,75 @@ const EXTRA_CHARACTERS = [
   },
 ];
 
+// Bản đồ bổ sung (riêng cho chế độ 2v2 Ngã Tư 4 hướng)
+const EXTRA_MAPS = [
+  {
+    id: "map_2v2_cho_phien",
+    name: "Ngã Tư Chợ Phiên",
+    allow_in_ranked: true,
+    is_coming_soon: false,
+    sort_order: 100,
+  },
+];
+
+// Đồng bộ tên & mô tả mới cho bộ vật phẩm chiến thuật (giữ nguyên id để tương thích dữ liệu cũ)
+const ITEM_CATALOG_METADATA = [
+  {
+    id: "item_tra_da",
+    name: "Bình Trà Thảo Mộc",
+    description:
+      "Ấm trà thảo mộc thanh nhiệt hồi ngay 45% Máu và hóa giải toàn bộ đóng băng, làm chậm, suy yếu cho đội hình đang trên sân.",
+  },
+  {
+    id: "item_gio_hang",
+    name: "Trống Thúc Chợ",
+    description:
+      "Hồi trống chợ vang dội thúc toàn quân xung phong, tăng 35% tốc chạy và 20% tốc độ ra đòn trong 14 giây.",
+  },
+  {
+    id: "item_nuoc_mia",
+    name: "Ớt Hiểm Cay Nồng",
+    description:
+      "Vị cay bùng lửa giúp toàn bộ tiểu thương phe ta tăng mạnh 30% sát thương đòn đánh trong 16 giây.",
+  },
+  {
+    id: "item_bua_x2",
+    name: "Lộc Vàng Thần Tài",
+    description:
+      "Thỉnh lộc khai trương: nhận ngay 60 Tiền lẻ tức thì và nhân đôi toàn bộ Tiền lẻ thu được trong 20 giây.",
+  },
+  {
+    id: "item_hat_giong",
+    name: "Gánh Bội Thu",
+    description:
+      "Gánh rau củ đầy ắp: thu hoạch tức thì 4 Củ cải Đỏ, 2 Củ cải Trắng và tăng +60% tốc sinh cả 2 loại trong 10 giây.",
+  },
+  {
+    id: "item_giap_noi",
+    name: "Chiêng Đồng Hộ Chợ",
+    description:
+      "Tiếng chiêng đồng cổ tạo kết giới giảm 30% sát thương nhận trong 14 giây và lập tức gia cố +220 Máu cho Chợ Ta.",
+  },
+  {
+    id: "item_the_doi_ten",
+    name: "Lệnh Bài Đổi Danh",
+    description:
+      "Lệnh bài khắc tên giúp bạn đổi danh hiệu hiển thị mới trong Hồ Sơ Tiểu Thương (tốn 1 Lệnh bài mỗi lần đổi).",
+  },
+  {
+    id: "gift_tan_thu",
+    name: "Túi Quà Tân Thủ",
+    description:
+      "Phần quà chào mừng tiểu thương mới ra chợ. Mở ngay để nhận Vàng, Rau sạch và Bình Trà Thảo Mộc!",
+  },
+  {
+    id: "gift_loc_cho",
+    name: "Túi Lộc Phiên Chợ",
+    description:
+      "Mở ra để nhận ngẫu nhiên Vàng, Rau sạch hoặc vật phẩm chiến thuật hỗ trợ giao tranh.",
+  },
+];
+
 async function main() {
   // 1. Nạp cấu hình nâng cấp nhân vật vào bảng app_config (Remote Config)
   await prisma.app_config.upsert({
@@ -340,6 +409,48 @@ async function main() {
         is_default: ch.is_default,
       },
       create: ch,
+    });
+  }
+
+  // 11. Upsert bản đồ 2v2 chuyên biệt (Ngã Tư Chợ Phiên) & ẩn các bản đồ mẫu trùng scene
+  for (const mp of EXTRA_MAPS) {
+    await prisma.maps.upsert({
+      where: { id: mp.id },
+      update: {
+        name: mp.name,
+        allow_in_ranked: mp.allow_in_ranked,
+        is_coming_soon: mp.is_coming_soon,
+        sort_order: mp.sort_order,
+      },
+      create: mp,
+    });
+  }
+  await prisma.maps.updateMany({
+    where: {
+      id: {
+        in: [
+          "map_cho_ben_thanh",
+          "map_cho_noi_cai_rang",
+          "map_pho_co_hoi_an",
+          "map_cho_dong_xuan",
+          "map_cho_dem_da_lat",
+        ],
+      },
+    },
+    data: {
+      allow_in_ranked: false,
+      is_coming_soon: true,
+    },
+  });
+
+  // 12. Đồng bộ tên & mô tả mới cho danh mục vật phẩm đã tồn tại trong bảng items
+  for (const it of ITEM_CATALOG_METADATA) {
+    await prisma.items.updateMany({
+      where: { id: it.id },
+      data: {
+        name: it.name,
+        description: it.description,
+      },
     });
   }
 }
