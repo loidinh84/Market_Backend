@@ -12,11 +12,27 @@ import {
   getPairAffinitiesForPlayer,
 } from "../src/services/affinityService.js";
 
-function createMockDb() {
+function createMockDb(initialMatches = []) {
   const appConfigStore = new Map();
   const claimsStore = new Set();
+  const matchesStore = new Map();
+  for (const m of initialMatches) {
+    matchesStore.set(m.id, m);
+  }
 
   const tx = {
+    matches: {
+      async findUnique({ where }) {
+        const row = matchesStore.get(where.id);
+        if (!row) return null;
+        return {
+          ...row,
+          match_participants: (row.match_participants ?? []).filter(
+            (p) => !p.is_spectator,
+          ),
+        };
+      },
+    },
     app_config: {
       async findUnique({ where }) {
         return appConfigStore.get(where.key) ?? null;
@@ -185,7 +201,16 @@ describe("likeMatchPlayer", () => {
   });
 
   it("adds +5 affinity on first like and blocks duplicate likes in the same match", async () => {
-    const db = createMockDb();
+    const db = createMockDb([
+      {
+        id: matchId,
+        ended_at: new Date(),
+        match_participants: [
+          { player_id: pA, is_spectator: false },
+          { player_id: pB, is_spectator: false },
+        ],
+      },
+    ]);
 
     const first = await likeMatchPlayer({
       matchId,
@@ -204,9 +229,9 @@ describe("likeMatchPlayer", () => {
     );
 
     const duplicate = await likeMatchPlayer({
-      matchId,
+      matchId: matchId.toUpperCase(),
       likerId: pA,
-      targetPlayerId: pB,
+      targetPlayerId: pB.toUpperCase(),
       db,
     });
     assert.equal(duplicate.alreadyLiked, true);
@@ -225,6 +250,73 @@ describe("likeMatchPlayer", () => {
     assert.equal(reverse.alreadyLiked, false);
     assert.equal(reverse.affinityDelta, 5);
     assert.equal(reverse.affinityPoints, 10);
+  });
+
+  it("rejects non-existent match (404), unfinished match (400), and non-participants (403)", async () => {
+    const ongoingId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const pOutsider = "33333333-3333-4333-8333-333333333333";
+    const db = createMockDb([
+      {
+        id: matchId,
+        ended_at: new Date(),
+        match_participants: [
+          { player_id: pA, is_spectator: false },
+          { player_id: pB, is_spectator: false },
+        ],
+      },
+      {
+        id: ongoingId,
+        ended_at: null,
+        match_participants: [
+          { player_id: pA, is_spectator: false },
+          { player_id: pB, is_spectator: false },
+        ],
+      },
+    ]);
+
+    await assert.rejects(
+      () =>
+        likeMatchPlayer({
+          matchId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          likerId: pA,
+          targetPlayerId: pB,
+          db,
+        }),
+      (err) => err?.statusCode === 404,
+    );
+
+    await assert.rejects(
+      () =>
+        likeMatchPlayer({
+          matchId: ongoingId,
+          likerId: pA,
+          targetPlayerId: pB,
+          db,
+        }),
+      (err) => err?.statusCode === 400,
+    );
+
+    await assert.rejects(
+      () =>
+        likeMatchPlayer({
+          matchId,
+          likerId: pOutsider,
+          targetPlayerId: pB,
+          db,
+        }),
+      (err) => err?.statusCode === 403,
+    );
+
+    await assert.rejects(
+      () =>
+        likeMatchPlayer({
+          matchId,
+          likerId: pA,
+          targetPlayerId: pOutsider,
+          db,
+        }),
+      (err) => err?.statusCode === 403,
+    );
   });
 
   it("getPairAffinitiesForPlayer returns Map with defaults for missing pairs", async () => {

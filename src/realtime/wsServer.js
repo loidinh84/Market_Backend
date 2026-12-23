@@ -84,6 +84,7 @@ export function syncOnlinePlayerProfile(playerId, patch = {}) {
   const allowedKeys = [
     "displayName",
     "avatarStyleIndex",
+    "avatarFrameIndex",
     "level",
     "rankTier",
     "rankPoints",

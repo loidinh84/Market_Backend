@@ -57,6 +57,12 @@ const likeMatchPlayerSchema = z.object({
   targetPlayerId: z.uuid("Người chơi không hợp lệ!"),
 });
 
+const reportMatchPlayerSchema = z.object({
+  targetPlayerId: z.uuid("Người chơi không hợp lệ!"),
+  reason: z.enum(["afk", "toxic", "cheat", "other"]).default("other"),
+  note: z.string().trim().max(300).optional(),
+});
+
 export async function startMatch(req, res) {
   const body = startMatchSchema.parse(req.body);
   const data = await matchService.startMatch({
@@ -97,4 +103,17 @@ export async function likeMatchPlayer(req, res) {
     targetPlayerId,
   });
   res.status(200).json({ success: true, data });
+}
+
+export async function reportMatchPlayer(req, res) {
+  const { matchId } = matchParamsSchema.parse(req.params);
+  const { targetPlayerId, reason, note } = reportMatchPlayerSchema.parse(req.body);
+  const data = await matchService.reportMatchPlayer({
+    matchId,
+    reporterId: req.user.id,
+    targetPlayerId,
+    reason,
+    note,
+  });
+  res.status(201).json({ success: true, data });
 }

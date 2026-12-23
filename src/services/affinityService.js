@@ -129,16 +129,47 @@ export async function likeMatchPlayer({
   targetPlayerId,
   db = prisma,
 }) {
-  if (
-    !likerId ||
-    !targetPlayerId ||
-    String(likerId).trim().toLowerCase() ===
-      String(targetPlayerId).trim().toLowerCase()
-  ) {
+  const likerNorm = String(likerId ?? "").trim().toLowerCase();
+  const targetNorm = String(targetPlayerId ?? "").trim().toLowerCase();
+  const matchNorm = String(matchId ?? "").trim().toLowerCase();
+
+  if (!likerNorm || !targetNorm || likerNorm === targetNorm) {
     throw new AppError("Không thể tự thích chính mình!", 400);
   }
 
-  const claimKey = `match_like:${matchId}:${targetPlayerId}`;
+  const match = await db.matches.findUnique({
+    where: { id: matchNorm },
+    select: {
+      id: true,
+      ended_at: true,
+      match_participants: {
+        where: { is_spectator: false },
+        select: { player_id: true },
+      },
+    },
+  });
+
+  if (!match) {
+    throw new AppError("Không tìm thấy trận đấu hợp lệ!", 404);
+  }
+
+  if (!match.ended_at) {
+    throw new AppError("Trận đấu chưa kết thúc, chưa thể gửi lượt thích!", 400);
+  }
+
+  const participantSet = new Set(
+    (match.match_participants ?? []).map((p) =>
+      String(p.player_id ?? "").trim().toLowerCase(),
+    ),
+  );
+  if (!participantSet.has(likerNorm) || !participantSet.has(targetNorm)) {
+    throw new AppError(
+      "Chỉ có thể thích người chơi cùng tham gia trận đấu này!",
+      403,
+    );
+  }
+
+  const claimKey = `match_like:${matchNorm}:${targetNorm}`;
 
   return db.$transaction(async (tx) => {
     const inserted = await tx.player_one_time_claims.createMany({

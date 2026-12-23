@@ -14,7 +14,13 @@ const updateAvatarSchema = z.object({
     .number()
     .int()
     .min(0, "Ảnh đại diện không hợp lệ!")
-    .max(19, "Ảnh đại diện không hợp lệ!"),
+    .max(50, "Ảnh đại diện không hợp lệ!"),
+  avatarFrameIndex: z
+    .number()
+    .int()
+    .min(0, "Khung đại diện không hợp lệ!")
+    .max(50, "Khung đại diện không hợp lệ!")
+    .optional(),
 });
 
 const giftcodeSchema = z.object({
@@ -41,6 +47,14 @@ const equipSkinSchema = z.object({
   skinId: z.string().trim().min(1, "Vui lòng chọn trang phục!"),
 });
 
+const privacySettingsSchema = z.object({
+  publicProfile: z.boolean().default(true),
+  showMatchHistory: z.boolean().default(true),
+  showRankStats: z.boolean().default(true),
+  showCharacters: z.boolean().default(true),
+  allowFriendRequests: z.boolean().default(true),
+});
+
 export async function getProfile(req, res) {
   const data = await playerService.getProfile(req.user.id);
 
@@ -56,9 +70,15 @@ export async function rename(req, res) {
 }
 
 export async function updateAvatar(req, res) {
-  const { avatarStyleIndex } = updateAvatarSchema.parse(req.body);
+  const { avatarStyleIndex, avatarFrameIndex } = updateAvatarSchema.parse(
+    req.body,
+  );
 
-  const data = await playerService.updateAvatar(req.user.id, avatarStyleIndex);
+  const data = await playerService.updateAvatar(
+    req.user.id,
+    avatarStyleIndex,
+    avatarFrameIndex,
+  );
 
   res.status(200).json({ success: true, data });
 }
@@ -103,6 +123,20 @@ export async function setInitialName(req, res) {
 
 export async function claimDailyLogin(req, res) {
   const data = await playerService.claimDailyLogin(req.user.id);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function updatePrivacy(req, res) {
+  const body = privacySettingsSchema.parse(req.body ?? {});
+  const data = await playerService.updatePrivacySettings(req.user.id, body);
+
+  res.status(200).json({ success: true, data });
+}
+
+export async function getPublicProfile(req, res) {
+  const targetIdOrCode = String(req.params.targetIdOrCode ?? "").trim();
+  const data = await playerService.getPublicProfile(req.user.id, targetIdOrCode);
 
   res.status(200).json({ success: true, data });
 }
