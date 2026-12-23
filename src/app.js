@@ -62,7 +62,7 @@ app.use("/", legalRoutes);
 app.use("/api", (req, res) => {
   res.status(404).json({
     success: false,
-    message: "Không tìm thấy đường dẫn API!",
+    message: "Tính năng này hiện chưa khả dụng!",
   });
 });
 

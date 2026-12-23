@@ -48,19 +48,45 @@ function partyMaxPlayersForMode(teamMode) {
 }
 
 function isPartyRoom(room) {
-  return room && room.playType !== "Custom";
+  return Boolean(room && room.playType && room.playType !== "Custom");
+}
+
+function maxRoomMembersFor(room) {
+  if (isPartyRoom(room)) {
+    return partyMaxPlayersForMode(room.teamMode);
+  }
+  return requiredPlayersForMode(room.teamMode);
+}
+
+function applyIncomingPlayerCosmetics(player, payload) {
+  if (!player || !payload || typeof payload !== "object") return;
+  if (
+    Number.isInteger(payload.selectedCharacterId) &&
+    payload.selectedCharacterId >= 0
+  ) {
+    player.selectedCharacterId = payload.selectedCharacterId;
+  }
+  if (
+    Number.isInteger(payload.avatarFrameIndex) &&
+    payload.avatarFrameIndex >= 0 &&
+    payload.avatarFrameIndex <= 50
+  ) {
+    player.avatarFrameIndex = payload.avatarFrameIndex;
+  }
+  if (
+    Number.isInteger(payload.avatarStyleIndex) &&
+    payload.avatarStyleIndex >= 0
+  ) {
+    player.avatarStyleIndex = payload.avatarStyleIndex;
+  }
 }
 
 function generateRoomCode() {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  for (let attempt = 0; attempt < 20; attempt++) {
-    let code = "";
-    for (let i = 0; i < 6; i++) {
-      code += chars[crypto.randomInt(0, chars.length)];
-    }
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const code = String(crypto.randomInt(100000, 1000000));
     if (!customRooms.has(code)) return code;
   }
-  return crypto.randomBytes(3).toString("hex").toUpperCase();
+  return String(Date.now()).slice(-6);
 }
 
 function createMemberRecord(player, team, payload = {}, isHost = false) {
@@ -144,13 +170,11 @@ function cancelRoomSearch(room, notifyCancelled = true) {
 }
 
 function formatCustomRoom(room) {
-  const maxPlayers = isPartyRoom(room)
-    ? partyMaxPlayersForMode(room.teamMode)
-    : requiredPlayersForMode(room.teamMode);
+  const maxPlayers = maxRoomMembersFor(room);
   return {
     roomCode: room.code,
     hostId: room.hostId,
-    playType: room.playType,
+    playType: room.playType || "Custom",
     teamMode: room.teamMode,
     mapId: room.mapId,
     customConfig: room.customConfig,
@@ -159,7 +183,7 @@ function formatCustomRoom(room) {
     maxPlayers,
     members: room.members.map((m) => ({
       ...m.player,
-      selectedCharacterId: m.selectedCharacterId ?? 0,
+      selectedCharacterId: m.selectedCharacterId ?? m.player.selectedCharacterId ?? 0,
       avatarFrameIndex: m.avatarFrameIndex ?? m.player.avatarFrameIndex ?? 0,
       avatarStyleIndex: m.avatarStyleIndex ?? m.player.avatarStyleIndex ?? 0,
       team: m.team,
@@ -232,6 +256,27 @@ function enqueueTicket(ticket) {
     playerTicketId.set(m.player.id, ticket.ticketId);
   }
   return list.length;
+}
+
+export function notifyCustomRoomPlayerUpdated(playerId) {
+  const code = playerCustomCode.get(playerId);
+  if (!code) return false;
+  const room = customRooms.get(code);
+  if (!room) return false;
+  const member = room.members.find((m) => m.player.id === playerId);
+  if (member && member.player) {
+    if (Number.isInteger(member.player.selectedCharacterId)) {
+      member.selectedCharacterId = member.player.selectedCharacterId;
+    }
+    if (Number.isInteger(member.player.avatarFrameIndex)) {
+      member.avatarFrameIndex = member.player.avatarFrameIndex;
+    }
+    if (Number.isInteger(member.player.avatarStyleIndex)) {
+      member.avatarStyleIndex = member.player.avatarStyleIndex;
+    }
+  }
+  broadcastCustomRoom(room);
+  return true;
 }
 
 function leaveCustomRoom(playerId) {
@@ -364,7 +409,6 @@ function tryFormMatchFromQueue(queueKey) {
     });
     if (!match) break;
 
-    const pickedIds = new Set(match.pickedTickets.map((t) => t.ticketId));
     for (const ticket of match.pickedTickets) {
       removeTicketFromQueue(queueKey, ticket.ticketId);
       if (ticket.partyRoomCode) {
@@ -381,14 +425,14 @@ function tryFormMatchFromQueue(queueKey) {
       ...match.team1Members.map((m) => ({
         player: m.player,
         team: 1,
-        selectedCharacterId: m.selectedCharacterId ?? 0,
+        selectedCharacterId: m.selectedCharacterId ?? m.player.selectedCharacterId ?? 0,
         avatarFrameIndex: m.avatarFrameIndex ?? m.player.avatarFrameIndex ?? 0,
         avatarStyleIndex: m.avatarStyleIndex ?? m.player.avatarStyleIndex ?? 0,
       })),
       ...match.team2Members.map((m) => ({
         player: m.player,
         team: 2,
-        selectedCharacterId: m.selectedCharacterId ?? 0,
+        selectedCharacterId: m.selectedCharacterId ?? m.player.selectedCharacterId ?? 0,
         avatarFrameIndex: m.avatarFrameIndex ?? m.player.avatarFrameIndex ?? 0,
         avatarStyleIndex: m.avatarStyleIndex ?? m.player.avatarStyleIndex ?? 0,
       })),
@@ -646,6 +690,8 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
+      applyIncomingPlayerCosmetics(player, payload);
+
       const playType = VALID_ROOM_PLAY_TYPES.has(payload.playType)
         ? payload.playType
         : "Custom";
@@ -692,6 +738,8 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
+      applyIncomingPlayerCosmetics(player, payload);
+
       const code =
         typeof payload.roomCode === "string"
           ? payload.roomCode.trim().toUpperCase()
@@ -709,14 +757,12 @@ async function handleMessage(ws, type, payload) {
 
       if (room.playType === "Ranked" && player.level < RANK_REQUIRED_LEVEL) {
         sendToSocket(ws, "error", {
-          message: "Chế độ Xếp hạng yêu cầu đạt cấp 10!",
+          message: "Phòng Xếp hạng yêu cầu đạt cấp 10!",
         });
         return true;
       }
 
-      const maxPlayers = isPartyRoom(room)
-        ? partyMaxPlayersForMode(room.teamMode)
-        : requiredPlayersForMode(room.teamMode);
+      const maxPlayers = maxRoomMembersFor(room);
       if (room.members.length >= maxPlayers) {
         sendToSocket(ws, "error", { message: "Phòng đã đủ người!" });
         return true;
@@ -759,7 +805,13 @@ async function handleMessage(ws, type, payload) {
     case "custom_update_settings": {
       const code = playerCustomCode.get(player.id);
       const room = code ? customRooms.get(code) : null;
-      if (!room || room.hostId !== player.id || isPartyRoom(room) || room.isSearching) {
+      if (!room || isPartyRoom(room) || room.isSearching) {
+        return true;
+      }
+      if (room.hostId !== player.id) {
+        sendToSocket(ws, "error", {
+          message: "Chỉ chủ phòng mới có quyền thay đổi cài đặt phòng!",
+        });
         return true;
       }
 
@@ -774,15 +826,29 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      room.teamMode = nextTeamMode;
-      room.mapId = normalizeMapIdForTeamMode(payload.mapId ?? room.mapId, nextTeamMode);
-      if (payload.customConfig) {
-        room.customConfig = normalizeCustomConfig(payload.customConfig);
+      if (nextTeamMode !== room.teamMode) {
+        room.teamMode = nextTeamMode;
+        const nextMaxPerTeam = maxPlayers / 2;
+        let t1 = 0;
+        let t2 = 0;
+        for (const m of room.members) {
+          if (m.team === 1 && t1 < nextMaxPerTeam) {
+            t1++;
+          } else if (m.team === 2 && t2 < nextMaxPerTeam) {
+            t2++;
+          } else if (t1 < nextMaxPerTeam) {
+            m.team = 1;
+            t1++;
+          } else {
+            m.team = 2;
+            t2++;
+          }
+        }
       }
 
-      if (nextTeamMode === "1v1" && room.members.length === 2) {
-        room.members[0].team = 1;
-        room.members[1].team = 2;
+      room.mapId = normalizeMapIdForTeamMode(payload.mapId ?? room.mapId, nextTeamMode);
+      if (payload.customConfig && typeof payload.customConfig === "object") {
+        room.customConfig = normalizeCustomConfig(payload.customConfig);
       }
 
       broadcastCustomRoom(room);
@@ -790,6 +856,7 @@ async function handleMessage(ws, type, payload) {
     }
 
     case "custom_sync_profile": {
+      applyIncomingPlayerCosmetics(player, payload);
       const code = playerCustomCode.get(player.id);
       const room = code ? customRooms.get(code) : null;
       if (!room) return true;
@@ -865,7 +932,7 @@ async function handleMessage(ws, type, payload) {
         roomCode: room.code,
         hostName: player.displayName,
         hostCode: player.playerCode,
-        playType: room.playType,
+        playType: room.playType || "Custom",
         teamMode: room.teamMode,
         mapId: room.mapId,
       });
@@ -933,7 +1000,7 @@ async function handleMessage(ws, type, payload) {
 
       if (room.hostId !== player.id) {
         sendToSocket(ws, "error", {
-          message: "Chỉ chủ phòng mới có quyền bắt đầu trận!",
+          message: "Chỉ chủ phòng mới có quyền bắt đầu!",
         });
         return true;
       }
@@ -972,7 +1039,7 @@ async function handleMessage(ws, type, payload) {
 
         const ticketMembers = room.members.map((m) => ({
           player: m.player,
-          selectedCharacterId: m.selectedCharacterId ?? 0,
+          selectedCharacterId: m.selectedCharacterId ?? m.player.selectedCharacterId ?? 0,
           avatarFrameIndex: m.avatarFrameIndex ?? m.player.avatarFrameIndex ?? 0,
           avatarStyleIndex: m.avatarStyleIndex ?? m.player.avatarStyleIndex ?? 0,
         }));

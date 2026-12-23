@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import prisma from "../config/db.js";
 import { verifyAccessToken } from "../utils/token.js";
+import { getPlayerAvatarFrameIndex } from "../repositories/playerRepository.js";
 
 const onlinePlayers = new Map();
 const messageHandlers = [];
@@ -85,6 +86,7 @@ export function syncOnlinePlayerProfile(playerId, patch = {}) {
     "displayName",
     "avatarStyleIndex",
     "avatarFrameIndex",
+    "selectedCharacterId",
     "level",
     "rankTier",
     "rankPoints",
@@ -116,12 +118,12 @@ async function processSocketMessage(ws, rawData) {
   try {
     msg = JSON.parse(rawData.toString("utf-8"));
   } catch {
-    sendToSocket(ws, "error", { message: "Gói tin JSON không hợp lệ!" });
+    sendToSocket(ws, "error", { message: "Dữ liệu kết nối không hợp lệ!" });
     return;
   }
 
   if (!msg || typeof msg.type !== "string") {
-    sendToSocket(ws, "error", { message: "Thiếu trường 'type'!" });
+    sendToSocket(ws, "error", { message: "Yêu cầu kết nối chưa hợp lệ!" });
     return;
   }
 
@@ -221,7 +223,7 @@ export function initWebSocketServer(httpServer) {
 
     const token = extractTokenFromRequest(req);
     if (!token) {
-      ws.close(4001, "Thiếu token xác thực!");
+      ws.close(4001, "Vui lòng đăng nhập lại để tiếp tục!");
       return;
     }
 
@@ -230,7 +232,7 @@ export function initWebSocketServer(httpServer) {
       const payload = verifyAccessToken(token);
       userId = payload.sub;
     } catch {
-      ws.close(4001, "Token không hợp lệ hoặc đã hết hạn!");
+      ws.close(4001, "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại!");
       return;
     }
 
@@ -265,12 +267,19 @@ export function initWebSocketServer(httpServer) {
       prevSocket.close(4002, "Replaced by newer connection");
     }
 
+    let avatarFrameIndex = 0;
+    try {
+      avatarFrameIndex = await getPlayerAvatarFrameIndex(user.players.id);
+    } catch {}
+
     registeredUserId = user.id;
     ws.player = {
       id: user.players.id,
       playerCode: user.players.player_code,
       displayName: user.players.display_name,
       avatarStyleIndex: user.players.avatar_style_index,
+      avatarFrameIndex,
+      selectedCharacterId: user.players.selected_character_id ?? 0,
       level: user.players.level,
       rankTier: user.players.rank_tier,
       rankPoints: user.players.rank_points,

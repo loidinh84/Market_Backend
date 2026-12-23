@@ -4,6 +4,7 @@ import * as playerRepo from "../repositories/playerRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
 import { getPairAffinitiesForPlayer } from "./affinityService.js";
+import { notifyFriendRequestReceived } from "./pushNotificationService.js";
 
 function formatPeer(p) {
   const online = isPlayerOnline(p.id);
@@ -119,28 +120,28 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     throw new AppError("Không thể tự gửi lời mời kết bạn cho chính mình!", 400);
   }
 
-  const [sender, target, existing, targetPrivacy] = await Promise.all([
+  const [sender, target, existing] = await Promise.all([
     friendRepo.findPlayerById(playerId),
     friendRepo.findPlayerById(targetPlayerId),
     friendRepo.findFriendshipPair(playerId, targetPlayerId),
-    playerRepo
-      .findAppConfigByKey(`player_privacy:${targetPlayerId}`)
-      .catch(() => null),
   ]);
 
   if (!target) {
     throw new AppError("Không tìm thấy người chơi này!", 404);
   }
 
-  const allowRequests =
-    !targetPrivacy?.value ||
-    typeof targetPrivacy.value !== "object" ||
-    targetPrivacy.value.allowFriendRequests !== false;
-  if (!allowRequests && existing?.status !== "pending") {
-    throw new AppError(
-      "Người chơi này hiện đang tắt nhận lời mời kết bạn!",
-      403,
-    );
+  const isReplyingIncomingRequest =
+    existing &&
+    existing.status === "pending" &&
+    existing.requested_by !== playerId;
+  if (!isReplyingIncomingRequest) {
+    const targetPrivacy = await playerRepo.getPlayerPrivacySettings(targetPlayerId);
+    if (!targetPrivacy.allowFriendRequests) {
+      throw new AppError(
+        "Người chơi đang tắt nhận lời mời kết bạn.",
+        403,
+      );
+    }
   }
 
   if (existing) {
@@ -188,6 +189,13 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
       fromDisplayName: sender?.display_name ?? "Người chơi",
       fromPlayerCode: sender?.player_code ?? "",
     });
+    void notifyFriendRequestReceived({
+      recipientPlayerId: targetPlayerId,
+      senderName: sender?.display_name ?? "Người chơi",
+      senderPlayerId: playerId,
+    }).catch((err) => {
+      console.warn("[FCM] Lỗi gửi push friend_request:", err?.message || err);
+    });
     return {
       targetPlayerId,
       status: reopened.status,
@@ -205,6 +213,13 @@ export async function sendFriendRequest({ playerId, targetPlayerId }) {
     fromPlayerId: playerId,
     fromDisplayName: sender?.display_name ?? "Người chơi",
     fromPlayerCode: sender?.player_code ?? "",
+  });
+  void notifyFriendRequestReceived({
+    recipientPlayerId: targetPlayerId,
+    senderName: sender?.display_name ?? "Người chơi",
+    senderPlayerId: playerId,
+  }).catch((err) => {
+    console.warn("[FCM] Lỗi gửi push friend_request:", err?.message || err);
   });
 
   return {

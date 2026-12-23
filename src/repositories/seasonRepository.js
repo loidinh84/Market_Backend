@@ -106,7 +106,7 @@ export function claimSeasonRankRewardInTx({ playerId, seasonId, tier }) {
     } catch (err) {
       if (err.code === "P2002") {
         throw new AppError(
-          "Bạn đã nhận thưởng bậc Rank này ở mùa hiện tại rồi!",
+          "Bạn đã nhận thưởng bậc Xếp hạng này ở mùa hiện tại rồi!",
           409,
         );
       }
