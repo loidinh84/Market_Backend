@@ -285,6 +285,18 @@ export function anonymizeAndDeleteAccountInTx(userId) {
       where: { player_id: userId },
     });
 
+    await tx.player_device_tokens.deleteMany({
+      where: { player_id: userId },
+    });
+
+    await tx.app_config.deleteMany({
+      where: {
+        key: {
+          in: [`player_privacy:${userId}`, `player_avatar_frame:${userId}`],
+        },
+      },
+    });
+
     await tx.players.update({
       where: { id: userId },
       data: {

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import prisma from "../src/config/db.js";
+import { ensureRequiredStickers } from "../src/utils/stickerCatalog.js";
 
 const BANNER_ID = 1;
 
@@ -107,11 +108,7 @@ const SHOP_ITEM_PRICES = {
   item_the_doi_ten: { coins: 500 },
 };
 
-const STICKER_PACK_COUNTS = [
-  { id: "capybara", name: "Capybara", count: 24 },
-  { id: "duck", name: "Vịt Vàng", count: 20 },
-  { id: "pochacco", name: "Pochacco", count: 6 },
-];
+// Nhãn dán được quản lý tập trung tại src/utils/stickerCatalog.js (vit_non_la & cu_cai_cho)
 
 const CHAT_MODERATION_CONFIG = {
   mode: "mask",
@@ -356,24 +353,8 @@ async function main() {
     },
   });
 
-  // 8. Nạp danh mục gói nhãn dán & 50 nhãn dán khớp GameCatalog.cs
-  for (const pack of STICKER_PACK_COUNTS) {
-    await prisma.sticker_packs.upsert({
-      where: { id: pack.id },
-      update: { name: pack.name },
-      create: { id: pack.id, name: pack.name },
-    });
-
-    const stickerRows = [];
-    for (let i = 1; i <= pack.count; i++) {
-      const code = `${pack.id}_${String(i).padStart(2, "0")}`;
-      stickerRows.push({ id: code, pack_id: pack.id });
-    }
-    await prisma.stickers.createMany({
-      data: stickerRows,
-      skipDuplicates: true,
-    });
-  }
+  // 8. Nạp danh mục gói nhãn dán nguyên bản khớp GameCatalog.cs (vit_non_la & cu_cai_cho)
+  await ensureRequiredStickers(prisma);
 
   // 9. Khởi tạo sẵn 1 kênh Chat Thế Giới mặc định (kind = 'world') nếu chưa có
   const existingWorld = await prisma.chat_conversations.findFirst({
