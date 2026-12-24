@@ -15,8 +15,10 @@ const DISCONNECT_GRACE_MS = 15 * 1000;
 const FINISH_CONFIRM_MS = 1500;
 const MAX_GAMEPLAY_ACTIONS_PER_SECOND = 25;
 const MAX_STATE_SYNC_PER_SECOND = 12;
+const TEAM_PING_COOLDOWN_MS = 1500;
+const STICKER_COOLDOWN_MS = 2000;
 
-const VALID_ACTIONS = new Set([
+export const VALID_ACTIONS = new Set([
   "spawn_unit",
   "upgrade_stat",
   "use_item",
@@ -26,7 +28,26 @@ const VALID_ACTIONS = new Set([
   "mid_flag",
   "base_hp_sync",
   "state_sync",
+  "team_ping",
+  "sticker",
+  "redirect_unit",
 ]);
+
+export function assignPlayerSlotIndices(players, teamMode = "1v1") {
+  const is2v2 = teamMode === "2v2";
+  const teamOffsets = is2v2 ? { 1: 0, 2: 2 } : { 1: 0, 2: 1 };
+  const teamCounters = { 1: 0, 2: 0 };
+
+  return players.map((m) => {
+    const team = m.team === 2 ? 2 : 1;
+    const slotIndex = teamOffsets[team] + teamCounters[team];
+    teamCounters[team] += 1;
+    return {
+      ...m,
+      slotIndex,
+    };
+  });
+}
 
 const battleRooms = new Map();
 const playerRoomId = new Map();
@@ -104,6 +125,7 @@ function buildRejoinPayload(room, member, autoDetected = false) {
     players: room.players.map((m) => ({
       ...m.player,
       team: m.team,
+      slotIndex: m.slotIndex,
       isHost: m.player.id === room.hostPlayerId,
       loadout: m.loadout,
       prepPreview:
@@ -132,13 +154,25 @@ function cleanupBattleRoom(room) {
 }
 
 function isRateLimited(room, playerId, action) {
+  const now = Date.now();
+
+  if (action === "team_ping" || action === "sticker") {
+    const cooldownMs =
+      action === "team_ping" ? TEAM_PING_COOLDOWN_MS : STICKER_COOLDOWN_MS;
+    const key = `${playerId}:${action}`;
+    const lastAt = room.actionRateMap.get(key) || 0;
+    if (now - lastAt < cooldownMs) {
+      return true;
+    }
+    room.actionRateMap.set(key, now);
+    return false;
+  }
+
   const isSync = action === "state_sync" || action === "base_hp_sync";
   const key = `${playerId}:${isSync ? "sync" : "play"}`;
   const maxPerSec = isSync
     ? MAX_STATE_SYNC_PER_SECOND
     : MAX_GAMEPLAY_ACTIONS_PER_SECOND;
-
-  const now = Date.now();
   const bucket = room.actionRateMap.get(key) || {
     windowStart: now,
     count: 0,
@@ -209,6 +243,7 @@ async function startBattlePhase(roomId) {
   const serializedPlayers = room.players.map((m) => ({
     ...m.player,
     team: m.team,
+    slotIndex: m.slotIndex,
     isHost: m.player.id === room.hostPlayerId,
     loadout: m.loadout,
   }));
@@ -313,8 +348,9 @@ export async function createBattleRoom({
       players,
     });
 
+    const slottedPlayers = assignPlayerSlotIndices(players, match.team_mode);
     const initialHost =
-      players.find((m) => m.team === 1) ?? players[0] ?? null;
+      slottedPlayers.find((m) => m.team === 1) ?? slottedPlayers[0] ?? null;
 
     const room = {
       loadedPlayerIds: new Set(),
@@ -335,9 +371,10 @@ export async function createBattleRoom({
       hostPlayerId: initialHost?.player.id ?? null,
       hostTeam: initialHost?.team ?? 1,
       lastStateSync: null,
-      players: players.map((m) => ({
+      players: slottedPlayers.map((m) => ({
         player: m.player,
         team: m.team,
+        slotIndex: m.slotIndex,
         loadout: null,
         prepPreview: null,
       })),
@@ -364,6 +401,7 @@ export async function createBattleRoom({
     const playerList = room.players.map((m) => ({
       ...m.player,
       team: m.team,
+      slotIndex: m.slotIndex,
       isHost: m.player.id === room.hostPlayerId,
     }));
 
@@ -397,6 +435,44 @@ export async function createBattleRoom({
 
 export function isPlayerInBattle(playerId) {
   return playerRoomId.has(playerId);
+}
+
+export function getActiveBattleRoomCount() {
+  return battleRooms.size;
+}
+
+export function forceCloseBattleByMatchId(
+  matchId,
+  reason = "Trận đấu đã bị Ban Quản Trị ngắt.",
+) {
+  const cleanId = String(matchId ?? "").trim();
+  if (!cleanId) {
+    return { found: false, notifiedPlayers: 0 };
+  }
+  let targetRoom = null;
+  for (const room of battleRooms.values()) {
+    if (String(room.matchId) === cleanId) {
+      targetRoom = room;
+      break;
+    }
+  }
+  if (!targetRoom) {
+    return { found: false, notifiedPlayers: 0 };
+  }
+  targetRoom.settling = true;
+  let notifiedPlayers = 0;
+  for (const m of targetRoom.players) {
+    const sent = sendToPlayer(m.player.id, "battle_ended", {
+      roomId: targetRoom.roomId,
+      matchId: targetRoom.matchId,
+      result: "draw",
+      reason,
+      forcedByAdmin: true,
+    });
+    if (sent) notifiedPlayers += 1;
+  }
+  cleanupBattleRoom(targetRoom);
+  return { found: true, roomId: targetRoom.roomId, notifiedPlayers };
 }
 
 export function getPlayerBattleTeamContext(playerId) {
@@ -603,20 +679,27 @@ async function handleMessage(ws, type, payload) {
       }
 
       room.seq += 1;
-      broadcastToRoom(
-        room,
-        "battle_action",
-        {
-          roomId: room.roomId,
-          seq: room.seq,
-          senderId: player.id,
-          senderTeam: member.team,
-          action,
-          data: actionData,
-          serverTime: nowMs,
-        },
-        player.id,
-      );
+      const actionPayload = {
+        roomId: room.roomId,
+        seq: room.seq,
+        senderId: player.id,
+        senderTeam: member.team,
+        senderSlotIndex: member.slotIndex,
+        action,
+        data: actionData,
+        serverTime: nowMs,
+      };
+
+      if (action === "team_ping") {
+        for (const m of room.players) {
+          if (m.team !== member.team || m.player.id === player.id) continue;
+          if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
+          sendToPlayer(m.player.id, "battle_action", actionPayload);
+        }
+        return true;
+      }
+
+      broadcastToRoom(room, "battle_action", actionPayload, player.id);
       return true;
     }
 
@@ -884,7 +967,16 @@ export function forceTerminateBattleRoom(
   matchId,
   reason = "Trận đấu đã bị Ban Quản Trị ngắt.",
 ) {
-  const room = battleRooms.get(matchId);
+  const cleanId = String(matchId ?? "").trim();
+  let room = battleRooms.get(cleanId);
+  if (!room && cleanId) {
+    for (const candidate of battleRooms.values()) {
+      if (String(candidate.matchId) === cleanId || String(candidate.roomId) === cleanId) {
+        room = candidate;
+        break;
+      }
+    }
+  }
   if (!room) {
     return { found: false, notifiedPlayers: 0 };
   }

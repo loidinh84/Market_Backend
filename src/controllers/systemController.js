@@ -3,7 +3,7 @@ import { z } from "zod";
 import * as systemService from "../services/systemService.js";
 import * as pushNotificationService from "../services/pushNotificationService.js";
 import { broadcastToAll, getOnlineCount, isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
-import { forceTerminateBattleRoom } from "../realtime/battleRoomManager.js";
+import { forceTerminateBattleRoom, getActiveBattleRoomCount } from "../realtime/battleRoomManager.js";
 import { AppError } from "../utils/appError.js";
 
 const broadcastNotificationSchema = z.object({
@@ -53,7 +53,14 @@ function hasValidAdminKey(req) {
 
 export function onlineStats(req, res) {
   if (!hasValidAdminKey(req)) throw new AppError("Không có quyền xem thống kê trực tuyến!", 403);
-  res.json({ success: true, data: { onlineCount: getOnlineCount() } });
+  res.json({
+    success: true,
+    data: {
+      onlineCount: getOnlineCount(),
+      activeBattleRooms: getActiveBattleRoomCount(),
+      serverTime: new Date().toISOString(),
+    },
+  });
 }
 
 export async function bootstrap(req, res) {

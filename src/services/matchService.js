@@ -1,5 +1,11 @@
+import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
 import * as matchRepo from "../repositories/matchRepository.js";
+import {
+  MAPS_2V2_ONLY_IDS,
+  ensureRequiredMaps,
+  isMapAllowedForTeamMode,
+} from "../utils/mapCatalog.js";
 
 const RANK_REQUIRED_LEVEL = 10;
 
@@ -87,6 +93,52 @@ export function computeMatchOutcome({ playType, result, player, rankTiers }) {
   };
 }
 
+export function applyPartyFriendBonus(outcome, isFriendDuo) {
+  if (!outcome || typeof outcome !== "object") {
+    return outcome;
+  }
+
+  const baseCoins = Number(outcome.coinsDelta ?? 0);
+  const baseExp = Number(outcome.expDelta ?? 0);
+
+  if (!isFriendDuo || (baseCoins <= 0 && baseExp <= 0)) {
+    return {
+      ...outcome,
+      partyBonusApplied: false,
+      partyBonusCoins: 0,
+      partyBonusExp: 0,
+    };
+  }
+
+  const boostedCoins = baseCoins > 0 ? Math.round(baseCoins * 1.2) : baseCoins;
+  const boostedExp = baseExp > 0 ? Math.round(baseExp * 1.15) : baseExp;
+  const partyBonusCoins = Math.max(0, boostedCoins - baseCoins);
+  const partyBonusExp = Math.max(0, boostedExp - baseExp);
+
+  let levelPatch = {};
+  if (
+    partyBonusExp > 0 &&
+    Number.isFinite(outcome.nextLevel) &&
+    Number.isFinite(outcome.nextExp)
+  ) {
+    levelPatch = applyExpProgress(
+      outcome.nextLevel,
+      outcome.nextExp,
+      partyBonusExp,
+    );
+  }
+
+  return {
+    ...outcome,
+    coinsDelta: boostedCoins,
+    expDelta: boostedExp,
+    ...levelPatch,
+    partyBonusApplied: true,
+    partyBonusCoins,
+    partyBonusExp,
+  };
+}
+
 export async function startMatch({
   playerId,
   playType,
@@ -102,6 +154,19 @@ export async function startMatch({
       "Lỗi trận đấu!",
       403,
     );
+  }
+
+  if (!isMapAllowedForTeamMode(mapId, teamMode)) {
+    throw new AppError(
+      teamMode === "2v2"
+        ? "Bản đồ này chỉ dành cho chế độ 1v1, vui lòng chọn bản đồ 2v2!"
+        : "Bản đồ này chỉ dành cho chế độ 2v2!",
+      400,
+    );
+  }
+
+  if (MAPS_2V2_ONLY_IDS.has(mapId)) {
+    await ensureRequiredMaps().catch(() => {});
   }
 
   const uniqueCharIds = [...new Set(characterIds)];
@@ -254,5 +319,55 @@ export async function getMatchHistory({ playerId, page = 1, limit = 20 }) {
       totalPages,
       hasMore: page < totalPages,
     },
+  };
+}
+
+export async function reportMatchPlayer({
+  matchId,
+  reporterId,
+  targetPlayerId,
+  reason = "other",
+  note = "",
+}) {
+  if (!targetPlayerId || targetPlayerId === reporterId) {
+    throw new AppError("Không thể tự tố cáo chính mình!", 400);
+  }
+
+  const key = `match_report:${matchId}:${reporterId}:${targetPlayerId}`;
+  const existing = await prisma.app_config.findUnique({
+    where: { key },
+    select: { key: true },
+  });
+  if (existing) {
+    return {
+      matchId,
+      targetPlayerId,
+      alreadyReported: true,
+      message: "Bạn đã tố cáo người chơi này trong trận đấu rồi!",
+    };
+  }
+
+  const payload = {
+    matchId,
+    reporterId,
+    targetPlayerId,
+    reason,
+    note: typeof note === "string" ? note.trim().slice(0, 300) : "",
+    createdAt: new Date().toISOString(),
+  };
+
+  await prisma.app_config.create({
+    data: {
+      key,
+      value: payload,
+    },
+  });
+
+  return {
+    matchId,
+    targetPlayerId,
+    alreadyReported: false,
+    reason,
+    message: "Đã ghi nhận tố cáo. Ban Quản Trị sẽ xem xét!",
   };
 }

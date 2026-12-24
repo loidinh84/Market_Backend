@@ -3,6 +3,7 @@ import * as friendRepo from "../repositories/friendRepository.js";
 import * as playerRepo from "../repositories/playerRepository.js";
 import { isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
+import { getPairAffinitiesForPlayer } from "./affinityService.js";
 import { notifyFriendRequestReceived } from "./pushNotificationService.js";
 
 function formatPeer(p) {
@@ -87,6 +88,22 @@ export async function getFriendsOverview(playerId) {
       }
     } else if (row.status === "blocked" && row.requested_by === playerId) {
       blocked.push(entry);
+    }
+  }
+
+  if (friends.length > 0) {
+    const acceptedFriendIds = friends.map((f) => f.playerId);
+    const affinityMap = await getPairAffinitiesForPlayer(
+      playerId,
+      acceptedFriendIds,
+    );
+    for (const friend of friends) {
+      const affinity = affinityMap.get(friend.playerId) ?? {
+        affinityPoints: 0,
+        affinityLevel: 0,
+      };
+      friend.affinityPoints = affinity.affinityPoints;
+      friend.affinityLevel = affinity.affinityLevel;
     }
   }
 

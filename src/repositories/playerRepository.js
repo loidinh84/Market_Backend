@@ -521,6 +521,31 @@ export async function claimDailyLoginRewardInTx({
   });
 }
 
+export function upsertAppConfig(key, value) {
+  return prisma.app_config.upsert({
+    where: { key },
+    update: {
+      value,
+      updated_at: new Date(),
+    },
+    create: {
+      key,
+      value,
+      updated_at: new Date(),
+    },
+  });
+}
+
+export function ensureOneTimeClaims(playerId, claimKeys) {
+  if (!playerId || !Array.isArray(claimKeys) || claimKeys.length === 0) {
+    return Promise.resolve({ count: 0 });
+  }
+  return prisma.player_one_time_claims.createMany({
+    data: claimKeys.map((claim_key) => ({ player_id: playerId, claim_key })),
+    skipDuplicates: true,
+  });
+}
+
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -628,7 +653,7 @@ export async function getPlayerAvatarFrameIndex(playerId) {
     `;
     if (!rows || rows.length === 0) return 0;
     const raw = Number(rows[0].avatar_frame_index ?? 0);
-    return Number.isInteger(raw) && raw >= 0 && raw <= 15 ? raw : 0;
+    return Number.isInteger(raw) && raw >= 0 && raw <= 50 ? raw : 0;
   } catch (err) {
     console.error(
       "[Cosmetics] getPlayerAvatarFrameIndex fallback:",
@@ -640,7 +665,7 @@ export async function getPlayerAvatarFrameIndex(playerId) {
 
 export async function upsertPlayerAvatarFrameIndex(playerId, avatarFrameIndex) {
   await ensureCosmeticsTable();
-  const clamped = Math.max(0, Math.min(15, Math.trunc(Number(avatarFrameIndex) || 0)));
+  const clamped = Math.max(0, Math.min(50, Math.trunc(Number(avatarFrameIndex) || 0)));
   await prisma.$executeRaw`
     INSERT INTO player_cosmetics (player_id, avatar_frame_index, updated_at)
     VALUES (${playerId}::uuid, ${clamped}, NOW())

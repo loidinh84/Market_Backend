@@ -2,6 +2,19 @@ import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
 import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
+import { applyPartyFriendBonus } from "../services/matchService.js";
+import {
+  addPairAffinity,
+  AFFINITY_MATCH_2V2_DELTA,
+} from "../services/affinityService.js";
+import {
+  DEFAULT_1V1_MAP_ID,
+  MAPS_2V2_ONLY_IDS,
+  ensureRequiredMaps,
+  getDefaultMapForTeamMode,
+  isMapAllowedForTeamMode,
+  normalizeMapIdForTeamMode,
+} from "../utils/mapCatalog.js";
 
 const RANK_TIERS_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -413,10 +426,15 @@ export async function createPvpMatchInTx({
   customConfig = null,
   players,
 }) {
+  const requestedMapId = normalizeMapIdForTeamMode(mapId, teamMode);
+  if (MAPS_2V2_ONLY_IDS.has(requestedMapId)) {
+    await ensureRequiredMaps().catch(() => {});
+  }
+
   const now = new Date();
   const [map, activeSeason] = await Promise.all([
     prisma.maps.findUnique({
-      where: { id: mapId },
+      where: { id: requestedMapId },
       select: { id: true, is_coming_soon: true },
     }),
     prisma.seasons.findFirst({
@@ -429,7 +447,20 @@ export async function createPvpMatchInTx({
     }),
   ]);
 
-  const safeMapId = map && !map.is_coming_soon ? map.id : "map_cho_dau_moi";
+  let safeMapId =
+    map && !map.is_coming_soon && isMapAllowedForTeamMode(map.id, teamMode)
+      ? map.id
+      : getDefaultMapForTeamMode(teamMode);
+
+  if (safeMapId !== map?.id) {
+    const fallbackRow = await prisma.maps.findUnique({
+      where: { id: safeMapId },
+      select: { id: true },
+    });
+    if (!fallbackRow) {
+      safeMapId = DEFAULT_1V1_MAP_ID;
+    }
+  }
 
   return prisma.$transaction(async (tx) => {
     const match = await tx.matches.create({
@@ -560,16 +591,17 @@ export function savePvpLoadoutInTx({
   });
 }
 
-export function settlePvpMatchInTx({
+export async function settlePvpMatchInTx({
   matchId,
   winnerTeam = null,
   leaverPlayerIds = [],
   summary = null,
   computeOutcomeFn,
+  applyPartyBonusFn = applyPartyFriendBonus,
 }) {
   const leaverSet = new Set(leaverPlayerIds);
 
-  return prisma.$transaction(
+  const settledPayload = await prisma.$transaction(
     async (tx) => {
       const endedAt = new Date();
       const closed = await tx.matches.updateMany({
@@ -617,6 +649,49 @@ export function settlePvpMatchInTx({
         leaverSet.size > 0 || durationMs >= MIN_REWARD_DURATION_MS;
       const isCountedMatch = match.play_type !== "Custom";
 
+      const friendDuoPlayerIds = new Set();
+      if (match.team_mode === "2v2") {
+        const teamGroups = new Map();
+        for (const p of participants) {
+          if (!teamGroups.has(p.team)) teamGroups.set(p.team, []);
+          teamGroups.get(p.team).push(p.player_id);
+        }
+
+        const pairFilters = [];
+        for (const memberIds of teamGroups.values()) {
+          if (memberIds.length < 2) continue;
+          for (let i = 0; i < memberIds.length; i += 1) {
+            for (let j = i + 1; j < memberIds.length; j += 1) {
+              const a = memberIds[i].toLowerCase();
+              const b = memberIds[j].toLowerCase();
+              const [playerLow, playerHigh] = a < b ? [a, b] : [b, a];
+              pairFilters.push({
+                player_low: playerLow,
+                player_high: playerHigh,
+              });
+            }
+          }
+        }
+
+        if (pairFilters.length > 0) {
+          const acceptedFriendships = await tx.friendships.findMany({
+            where: {
+              status: "accepted",
+              OR: pairFilters,
+            },
+            select: {
+              player_low: true,
+              player_high: true,
+            },
+          });
+
+          for (const f of acceptedFriendships) {
+            friendDuoPlayerIds.add(f.player_low.toLowerCase());
+            friendDuoPlayerIds.add(f.player_high.toLowerCase());
+          }
+        }
+      }
+
       const resultsByPlayerId = {};
 
       for (const p of participants) {
@@ -636,7 +711,7 @@ export function settlePvpMatchInTx({
           rankTiers,
         });
 
-        const outcome = grantRewards
+        const baseOutcome = grantRewards
           ? rawOutcome
           : {
               ...rawOutcome,
@@ -650,6 +725,9 @@ export function settlePvpMatchInTx({
               nextRankTier: player.rank_tier,
               nextHighestRankTier: player.highest_rank_tier,
             };
+
+        const isFriendDuo = friendDuoPlayerIds.has(p.player_id.toLowerCase());
+        const outcome = applyPartyBonusFn(baseOutcome, isFriendDuo);
 
         await tx.match_participants.update({
           where: {
@@ -715,6 +793,9 @@ export function settlePvpMatchInTx({
             rauDelta: outcome.rauDelta,
             expDelta: outcome.expDelta,
             rpDelta: outcome.rpDelta,
+            partyBonusApplied: Boolean(outcome.partyBonusApplied),
+            partyBonusCoins: outcome.partyBonusCoins ?? 0,
+            partyBonusExp: outcome.partyBonusExp ?? 0,
           },
           progression: {
             level: outcome.nextLevel,
@@ -749,14 +830,67 @@ export function settlePvpMatchInTx({
         });
       }
 
+      const duoAffinityPairs = [];
+      if (match.team_mode === "2v2") {
+        const teamRealPlayers = new Map();
+        for (const p of participants) {
+          if (p.is_spectator || !p.player_id) continue;
+          if (!teamRealPlayers.has(p.team)) teamRealPlayers.set(p.team, []);
+          teamRealPlayers.get(p.team).push(p.player_id);
+        }
+
+        for (const memberIds of teamRealPlayers.values()) {
+          if (memberIds.length === 2) {
+            duoAffinityPairs.push([memberIds[0], memberIds[1]]);
+          }
+        }
+      }
+
       return {
-        matchId,
-        playType: match.play_type,
-        winnerTeam,
-        endedAt,
-        resultsByPlayerId,
+        settled: {
+          matchId,
+          playType: match.play_type,
+          winnerTeam,
+          endedAt,
+          resultsByPlayerId,
+        },
+        duoAffinityPairs,
       };
     },
     { timeout: 15000 },
   );
+
+  if (!settledPayload) return null;
+
+  const { settled, duoAffinityPairs } = settledPayload;
+
+  // Chạy cập nhật Điểm Thân Thiết NGOÀI $transaction chốt trận để bất kỳ lỗi phụ nào cũng không làm rollback thưởng trận (tránh bẫy PostgreSQL 25P02)
+  for (const [playerA, playerB] of duoAffinityPairs) {
+    try {
+      const affinity = await addPairAffinity({
+        playerA,
+        playerB,
+        pointsDelta: AFFINITY_MATCH_2V2_DELTA,
+        matchesDelta: 1,
+      });
+      if (affinity?.newlyUnlockedFrameIndices?.length > 0) {
+        for (const pid of [playerA, playerB]) {
+          const entry = settled.resultsByPlayerId[pid];
+          if (!entry) continue;
+          const merged = new Set([
+            ...(entry.newlyUnlockedFrameIndices ?? []),
+            ...affinity.newlyUnlockedFrameIndices,
+          ]);
+          entry.newlyUnlockedFrameIndices = Array.from(merged);
+        }
+      }
+    } catch (err) {
+      console.error(
+        "[matchRepository] Failed to add 2v2 pair affinity post-settlement:",
+        err,
+      );
+    }
+  }
+
+  return settled;
 }

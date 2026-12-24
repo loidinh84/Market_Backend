@@ -6,6 +6,52 @@ import { validateDisplayName } from "../utils/chatModeration.js";
 import { isPlayerOnline, syncOnlinePlayerProfile } from "../realtime/wsServer.js";
 import { notifyCustomRoomPlayerUpdated } from "../realtime/matchmakingManager.js";
 import { isPlayerInBattle } from "../realtime/battleRoomManager.js";
+import { getPairAffinitiesForPlayer } from "./affinityService.js";
+import {
+  MAPS_2V2_ONLY_IDS,
+  ensureRequiredMaps,
+  isMapAllowedForTeamMode,
+} from "../utils/mapCatalog.js";
+
+export function computeUnlockedSquadSlots({
+  level = 1,
+  totalWins = 0,
+  rankTier = 0,
+  highestRankTier = 0,
+  ownedCharsCount = 1,
+  claimKeys = new Set(),
+}) {
+  const bestRank = Math.max(Number(rankTier) || 0, Number(highestRankTier) || 0);
+  const unlockChar4 =
+    claimKeys.has("squad_char_slot_4") || level >= 15 || totalWins >= 10;
+  const unlockChar5 =
+    claimKeys.has("squad_char_slot_5") || bestRank >= 3 || totalWins >= 25;
+  const unlockItem4 =
+    claimKeys.has("squad_item_slot_4") || level >= 12 || ownedCharsCount >= 4;
+
+  const newClaimKeys = [];
+  if (unlockChar4 && !claimKeys.has("squad_char_slot_4"))
+    newClaimKeys.push("squad_char_slot_4");
+  if (unlockChar5 && !claimKeys.has("squad_char_slot_5"))
+    newClaimKeys.push("squad_char_slot_5");
+  if (unlockItem4 && !claimKeys.has("squad_item_slot_4"))
+    newClaimKeys.push("squad_item_slot_4");
+
+  let unlockedCharSlots = 3;
+  if (unlockChar4) unlockedCharSlots = 4;
+  if (unlockChar4 && unlockChar5) unlockedCharSlots = 5;
+  // Cho phép hiển thị đúng cả khi chỉ mới mở ô 5 hoặc ô 4: backend trả kèm mảng flags
+  const unlockedItemSlots = unlockItem4 ? 4 : 3;
+
+  return {
+    unlockedCharSlots,
+    unlockedItemSlots,
+    charSlot4Unlocked: unlockChar4,
+    charSlot5Unlocked: unlockChar5,
+    itemSlot4Unlocked: unlockItem4,
+    newClaimKeys,
+  };
+}
 
 const RANK_REQUIRED_LEVEL = 10;
 const DAILY_LOGIN_PREFIX = "daily_login_day_";
@@ -96,6 +142,23 @@ export async function getProfile(playerId) {
   }
 
   const prefs = player.player_match_preferences;
+  const claimKeysSet = new Set(
+    player.player_one_time_claims.map((c) => c.claim_key),
+  );
+  const squadUnlock = computeUnlockedSquadSlots({
+    level: player.level,
+    totalWins: player.total_wins,
+    rankTier: player.rank_tier,
+    highestRankTier: player.highest_rank_tier,
+    ownedCharsCount: player.player_characters.length,
+    claimKeys: claimKeysSet,
+  });
+  if (squadUnlock.newClaimKeys.length > 0) {
+    await playerRepo
+      .ensureOneTimeClaims(playerId, squadUnlock.newClaimKeys)
+      .catch(() => {});
+    for (const k of squadUnlock.newClaimKeys) claimKeysSet.add(k);
+  }
 
   return {
     user: {
@@ -151,20 +214,18 @@ export async function getProfile(playerId) {
         }
       : null,
 
-    oneTimeClaims: player.player_one_time_claims.map((c) => c.claim_key),
+    oneTimeClaims: Array.from(claimKeysSet),
+    unlockedCharSlots: squadUnlock.unlockedCharSlots,
+    unlockedItemSlots: squadUnlock.unlockedItemSlots,
+    privacySettings,
     needsInitialNameSetup:
-      player.player_one_time_claims.some(
-        (c) => c.claim_key === "onboarding_name_pending",
-      ) &&
-      !player.player_one_time_claims.some(
-        (c) => c.claim_key === "onboarding_name_set",
-      ),
+      claimKeysSet.has("onboarding_name_pending") &&
+      !claimKeysSet.has("onboarding_name_set"),
     dailyLogin: buildDailyLoginState(player.player_one_time_claims),
     seasonRewardClaims: player.season_reward_claims.map((c) => ({
       seasonId: c.season_id,
       tier: c.tier,
     })),
-    privacySettings,
   };
 }
 
@@ -216,6 +277,10 @@ export async function selectCharacter(playerId, characterId) {
 }
 
 export async function updateMatchPreferences(playerId, prefs) {
+  if (MAPS_2V2_ONLY_IDS.has(prefs.mapId)) {
+    await ensureRequiredMaps().catch(() => {});
+  }
+
   const [player, map] = await Promise.all([
     playerRepo.findPlayerSummaryById(playerId),
     playerRepo.findMapById(prefs.mapId),
@@ -227,6 +292,15 @@ export async function updateMatchPreferences(playerId, prefs) {
 
   if (!map || map.is_coming_soon) {
     throw new AppError("Bản đồ sắp ra mắt, vui lòng chờ nhé!", 400);
+  }
+
+  if (!isMapAllowedForTeamMode(prefs.mapId, prefs.teamMode)) {
+    throw new AppError(
+      prefs.teamMode === "2v2"
+        ? "Bản đồ này chỉ dành cho chế độ 1v1, vui lòng chọn bản đồ 2v2!"
+        : "Bản đồ này chỉ dành cho chế độ 2v2!",
+      400,
+    );
   }
 
   if (prefs.playType === "Ranked") {
@@ -410,16 +484,23 @@ export async function getPublicProfile(viewerId, targetIdOrCode) {
   }
 
   const isSelf = target.id === viewerId;
-  const [privacy, friendship, avatarFrameIndex] = await Promise.all([
+  const [privacy, friendship, affinityMap, avatarFrameIndex] = await Promise.all([
     playerRepo.getPlayerPrivacySettings(target.id),
     isSelf
       ? Promise.resolve(null)
       : friendRepo.findFriendshipPair(viewerId, target.id),
+    isSelf
+      ? Promise.resolve(new Map())
+      : getPairAffinitiesForPlayer(viewerId, [target.id]).catch(() => new Map()),
     playerRepo.getPlayerAvatarFrameIndex(target.id),
   ]);
 
   const relationship = mapPublicRelationship(friendship, viewerId, isSelf);
   const isBlocked = relationship === "blocked";
+  const affinity = affinityMap.get(target.id) ?? {
+    affinityPoints: 0,
+    affinityLevel: 0,
+  };
 
   const canViewProfile = isSelf || (!isBlocked && privacy.publicProfile);
   const canViewRank =
@@ -488,6 +569,8 @@ export async function getPublicProfile(viewerId, targetIdOrCode) {
     isInMatch: online ? isPlayerInBattle(target.id) : false,
     isSelf,
     relationship,
+    affinityPoints: affinity.affinityPoints,
+    affinityLevel: affinity.affinityLevel,
     privacy: {
       isProfileHidden: !canViewProfile,
       isRankHidden: !canViewRank,

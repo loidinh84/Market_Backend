@@ -16,13 +16,13 @@ const updateAvatarSchema = z
       .number()
       .int()
       .min(0, "Ảnh đại diện không hợp lệ!")
-      .max(19, "Ảnh đại diện không hợp lệ!")
+      .max(50, "Ảnh đại diện không hợp lệ!")
       .optional(),
     avatarFrameIndex: z
       .number()
       .int()
       .min(0, "Khung đại diện không hợp lệ!")
-      .max(15, "Khung đại diện không hợp lệ!")
+      .max(50, "Khung đại diện không hợp lệ!")
       .optional(),
   })
   .refine(
@@ -161,14 +161,16 @@ export async function claimDailyLogin(req, res) {
 }
 
 export async function updatePrivacySettings(req, res) {
-  const body = privacySettingsSchema.parse(req.body);
+  const body = privacySettingsSchema.parse(req.body ?? {});
   const data = await playerService.updatePrivacySettings(req.user.id, body);
 
   res.status(200).json({ success: true, data });
 }
 
+export const updatePrivacy = updatePrivacySettings;
+
 export async function getPublicProfile(req, res) {
-  const targetId = String(req.params.targetId ?? "").trim();
+  const targetId = String(req.params.targetId ?? req.params.targetIdOrCode ?? "").trim();
   const data = await playerService.getPublicProfile(req.user.id, targetId);
 
   res.status(200).json({ success: true, data });

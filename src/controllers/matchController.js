@@ -1,5 +1,6 @@
 import { z } from "zod";
 import * as matchService from "../services/matchService.js";
+import * as affinityService from "../services/affinityService.js";
 
 const startMatchSchema = z.object({
   playType: z.enum(["Normal", "Ranked", "Bot", "Custom"]).default("Bot"),
@@ -52,6 +53,16 @@ const historyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+const likeMatchPlayerSchema = z.object({
+  targetPlayerId: z.uuid("Người chơi không hợp lệ!"),
+});
+
+const reportMatchPlayerSchema = z.object({
+  targetPlayerId: z.uuid("Người chơi không hợp lệ!"),
+  reason: z.enum(["afk", "toxic", "cheat", "other"]).default("other"),
+  note: z.string().trim().max(300).optional(),
+});
+
 export async function startMatch(req, res) {
   const body = startMatchSchema.parse(req.body);
   const data = await matchService.startMatch({
@@ -81,4 +92,28 @@ export async function getHistory(req, res) {
     limit,
   });
   res.status(200).json({ success: true, data });
+}
+
+export async function likeMatchPlayer(req, res) {
+  const { matchId } = matchParamsSchema.parse(req.params);
+  const { targetPlayerId } = likeMatchPlayerSchema.parse(req.body);
+  const data = await affinityService.likeMatchPlayer({
+    matchId,
+    likerId: req.user.id,
+    targetPlayerId,
+  });
+  res.status(200).json({ success: true, data });
+}
+
+export async function reportMatchPlayer(req, res) {
+  const { matchId } = matchParamsSchema.parse(req.params);
+  const { targetPlayerId, reason, note } = reportMatchPlayerSchema.parse(req.body);
+  const data = await matchService.reportMatchPlayer({
+    matchId,
+    reporterId: req.user.id,
+    targetPlayerId,
+    reason,
+    note,
+  });
+  res.status(201).json({ success: true, data });
 }
