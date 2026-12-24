@@ -11,6 +11,7 @@ import {
 } from "./realtime/battleRoomManager.js";
 import { startMaintenanceJobs } from "./utils/maintenanceJobs.js";
 import { ensureRequiredMaps } from "./utils/mapCatalog.js";
+import { ensureRequiredStickers } from "./utils/stickerCatalog.js";
 
 const requiredEnv = [
   "PORT",
@@ -44,6 +45,9 @@ initChatRealtime();
 const stopMaintenanceJobs = startMaintenanceJobs();
 ensureRequiredMaps().catch((err) => {
   console.error("[startup] ensureRequiredMaps failed:", err);
+});
+ensureRequiredStickers().catch((err) => {
+  console.error("[startup] ensureRequiredStickers failed:", err);
 });
 
 let isShuttingDown = false;
