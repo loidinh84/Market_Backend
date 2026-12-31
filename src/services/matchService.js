@@ -11,30 +11,38 @@ const RANK_REQUIRED_LEVEL = 10;
 
 const MATCH_REWARD_TABLE = {
   Bot: {
-    win: { coins: 80, exp: 90, rp: 0 },
-    draw: { coins: 40, exp: 50, rp: 0 },
-    lose: { coins: 25, exp: 35, rp: 0 },
-    left: { coins: 0, exp: 0, rp: 0 },
+    win: { coins: 80, rau: 3, exp: 90, rp: 0 },
+    draw: { coins: 40, rau: 0, exp: 50, rp: 0 },
+    lose: { coins: 25, rau: 0, exp: 35, rp: 0 },
+    left: { coins: 0, rau: 0, exp: 0, rp: 0 },
   },
   Normal: {
-    win: { coins: 150, exp: 160, rp: 0 },
-    draw: { coins: 75, exp: 80, rp: 0 },
-    lose: { coins: 50, exp: 60, rp: 0 },
-    left: { coins: 0, exp: 0, rp: 0 },
+    win: { coins: 150, rau: 8, exp: 160, rp: 0 },
+    draw: { coins: 75, rau: 2, exp: 80, rp: 0 },
+    lose: { coins: 50, rau: 0, exp: 60, rp: 0 },
+    left: { coins: 0, rau: 0, exp: 0, rp: 0 },
   },
   Ranked: {
-    win: { coins: 220, exp: 220, rp: 35 },
-    draw: { coins: 100, exp: 100, rp: 5 },
-    lose: { coins: 60, exp: 80, rp: -20 },
-    left: { coins: 0, exp: 0, rp: -35 },
+    win: { coins: 220, rau: 15, exp: 220, rp: 35 },
+    draw: { coins: 100, rau: 4, exp: 100, rp: 5 },
+    lose: { coins: 60, rau: 0, exp: 80, rp: -20 },
+    left: { coins: 0, rau: 0, exp: 0, rp: -35 },
   },
   Custom: {
-    win: { coins: 0, exp: 0, rp: 0 },
-    draw: { coins: 0, exp: 0, rp: 0 },
-    lose: { coins: 0, exp: 0, rp: 0 },
-    left: { coins: 0, exp: 0, rp: 0 },
+    win: { coins: 0, rau: 0, exp: 0, rp: 0 },
+    draw: { coins: 0, rau: 0, exp: 0, rp: 0 },
+    lose: { coins: 0, rau: 0, exp: 0, rp: 0 },
+    left: { coins: 0, rau: 0, exp: 0, rp: 0 },
   },
 };
+
+export const FIRST_WIN_HERO_CANDIDATES = [1, 2]; // 1: Chú Tư Bán Cá (Đỡ đòn), 2: Bé Ba Bán Hoa (Xạ thủ)
+export const WIN_BONUS_ITEM_POOL = ["item_tra_da", "item_nuoc_mia", "item_gio_hang"];
+
+export function getVietnamDateKey(date = new Date()) {
+  const vnMs = date.getTime() + 7 * 60 * 60 * 1000;
+  return new Date(vnMs).toISOString().slice(0, 10);
+}
 
 function applyExpProgress(currentLevel, currentExp, expGain) {
   let level = currentLevel;
@@ -64,7 +72,7 @@ function resolveRankTier(rankPoints, rankTiers) {
 
 export function computeMatchOutcome({ playType, result, player, rankTiers }) {
   const modeRewards = MATCH_REWARD_TABLE[playType] ?? MATCH_REWARD_TABLE.Normal;
-  const reward = modeRewards[result] ?? { coins: 0, exp: 0, rp: 0 };
+  const reward = modeRewards[result] ?? { coins: 0, rau: 0, exp: 0, rp: 0 };
 
   const { nextLevel, nextExp, expToNextLevel } = applyExpProgress(
     player.level,
@@ -81,7 +89,7 @@ export function computeMatchOutcome({ playType, result, player, rankTiers }) {
 
   return {
     coinsDelta: reward.coins,
-    rauDelta: 0,
+    rauDelta: reward.rau ?? 0,
     expDelta: reward.exp,
     rpDelta: reward.rp,
     nextLevel,
@@ -331,6 +339,21 @@ export async function reportMatchPlayer({
 }) {
   if (!targetPlayerId || targetPlayerId === reporterId) {
     throw new AppError("Không thể tự tố cáo chính mình!", 400);
+  }
+
+  const participants = await prisma.match_participants.findMany({
+    where: {
+      match_id: matchId,
+      player_id: { in: [reporterId, targetPlayerId] },
+    },
+    select: { player_id: true },
+  });
+  const participantIds = new Set(participants.map((p) => p.player_id));
+  if (!participantIds.has(reporterId) || !participantIds.has(targetPlayerId)) {
+    throw new AppError(
+      "Chỉ có thể tố cáo người chơi đã cùng tham gia trận đấu này!",
+      403,
+    );
   }
 
   const key = `match_report:${matchId}:${reporterId}:${targetPlayerId}`;

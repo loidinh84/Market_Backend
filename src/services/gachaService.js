@@ -3,9 +3,40 @@ import crypto from "crypto";
 import * as economyRepo from "../repositories/economyRepository.js";
 import * as gachaRepo from "../repositories/gachaRepository.js";
 
-const DUPLICATE_CHARACTER_COINS = 1500;
-const DUPLICATE_SKIN_COINS = 500;
-const DEFAULT_GACHA_TICKET_PRICE = { coins: 100, rau: 10 };
+const DUPLICATE_CHARACTER_COINS = 1200;
+const DUPLICATE_SKIN_COINS = 400;
+// Đảm bảo giá vé luôn cao hơn EV tiền mặt (~145 Vàng/lượt) để triệt tiêu tuyệt đối vòng lặp sinh lời vô hạn
+export const DEFAULT_GACHA_TICKET_PRICE = { coins: 300, rau: 20 };
+export const MIN_SAFE_GACHA_TICKET_PRICE = { coins: 250, rau: 15 };
+const LOCKED_SKIN_REFS = new Set(["hat_pink", "skin_night_violet"]);
+
+export function resolveEffectiveTicketPriceMap(rawConfig) {
+  const src =
+    rawConfig && typeof rawConfig === "object"
+      ? rawConfig
+      : DEFAULT_GACHA_TICKET_PRICE;
+  const rawCoins = Number(src.coins);
+  const rawRau = Number(src.rau);
+  return {
+    coins:
+      Number.isInteger(rawCoins) && rawCoins > 0
+        ? Math.max(MIN_SAFE_GACHA_TICKET_PRICE.coins, rawCoins)
+        : DEFAULT_GACHA_TICKET_PRICE.coins,
+    rau:
+      Number.isInteger(rawRau) && rawRau > 0
+        ? Math.max(MIN_SAFE_GACHA_TICKET_PRICE.rau, rawRau)
+        : DEFAULT_GACHA_TICKET_PRICE.rau,
+  };
+}
+
+function getEligibleGachaRewards(rewards) {
+  if (!Array.isArray(rewards)) return [];
+  // Lọc bỏ trang phục đang tạm khóa trên client để người chơi không tốn bảo hiểm 50 lượt vào đồ chưa dùng được
+  const filtered = rewards.filter(
+    (r) => !(r.reward_type === "skin" && LOCKED_SKIN_REFS.has(String(r.reward_ref || ""))),
+  );
+  return filtered.length > 0 ? filtered : rewards;
+}
 
 export async function getGachaStatus(playerId) {
   const banner = await gachaRepo.findActiveBanner();
@@ -22,7 +53,8 @@ export async function getGachaStatus(playerId) {
     throw new AppError("Không tìm thấy hồ sơ người chơi!", 404);
   }
 
-  const totalWeight = banner.gacha_rewards.reduce(
+  const activeRewards = getEligibleGachaRewards(banner.gacha_rewards);
+  const totalWeight = activeRewards.reduce(
     (sum, r) => sum + r.weight,
     0,
   );
@@ -34,7 +66,7 @@ export async function getGachaStatus(playerId) {
       name: banner.name,
       pityMax: banner.pity_max,
       milestoneTarget: banner.milestone_target,
-      rewards: banner.gacha_rewards.map((r) => ({
+      rewards: activeRewards.map((r) => ({
         id: r.id,
         rarity: r.rarity,
         rewardType: r.reward_type,
@@ -51,7 +83,7 @@ export async function getGachaStatus(playerId) {
         claimed: claimedSet.has(m.pulls_required),
       })),
     },
-    ticketPrice: ticketPriceConfig?.value ?? DEFAULT_GACHA_TICKET_PRICE,
+    ticketPrice: resolveEffectiveTicketPriceMap(ticketPriceConfig?.value),
     playerState: {
       gachaTickets: player.gacha_tickets,
       pityCount: state?.pity_count ?? 0,
@@ -87,10 +119,7 @@ export async function buyGachaTickets({
   }
 
   const priceConfig = await gachaRepo.findAppConfigByKey("gacha_ticket_price");
-  const effectivePriceMap =
-    priceConfig?.value && typeof priceConfig.value === "object"
-      ? priceConfig.value
-      : DEFAULT_GACHA_TICKET_PRICE;
+  const effectivePriceMap = resolveEffectiveTicketPriceMap(priceConfig?.value);
   const unitPrice = effectivePriceMap?.[currency];
 
   if (!Number.isInteger(unitPrice) || unitPrice <= 0) {
@@ -187,7 +216,7 @@ export async function pullGacha({ playerId, count, idempotencyKey = null }) {
         rollBatchRewards({
           currentPity,
           pityMax: banner.pity_max,
-          rewards: banner.gacha_rewards,
+          rewards: getEligibleGachaRewards(banner.gacha_rewards),
           count,
         }),
       duplicateCharacterCoins: DUPLICATE_CHARACTER_COINS,

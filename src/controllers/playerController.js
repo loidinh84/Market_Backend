@@ -37,7 +37,7 @@ const giftcodeSchema = z.object({
     .string()
     .trim()
     .min(2, "Vui lòng nhập mã quà tặng!")
-    .max(32, "Mã quà tặng không hợp lệ!"),
+    .max(64, "Mã quà tặng không hợp lệ!"),
 });
 
 const selectCharacterSchema = z.object({

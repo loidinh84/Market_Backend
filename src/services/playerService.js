@@ -37,10 +37,8 @@ export function computeUnlockedSquadSlots({
   if (unlockItem4 && !claimKeys.has("squad_item_slot_4"))
     newClaimKeys.push("squad_item_slot_4");
 
-  let unlockedCharSlots = 3;
-  if (unlockChar4) unlockedCharSlots = 4;
-  if (unlockChar4 && unlockChar5) unlockedCharSlots = 5;
-  // Cho phép hiển thị đúng cả khi chỉ mới mở ô 5 hoặc ô 4: backend trả kèm mảng flags
+  const unlockedCharSlots =
+    3 + (unlockChar4 ? 1 : 0) + (unlockChar5 ? 1 : 0);
   const unlockedItemSlots = unlockItem4 ? 4 : 3;
 
   return {
@@ -123,8 +121,24 @@ export function buildDailyLoginState(claims = [], now = new Date()) {
 
 const DEFAULT_GIFTCODES = {
   CHOXUAN2026: { coins: 2000, rau: 0, gachaTickets: 0, active: true },
-  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 0, active: true },
+  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 1, active: true },
+  CHOMOI2026: { coins: 1500, rau: 30, gachaTickets: 1, active: true },
 };
+
+function normalizeGiftcodeRaw(rawCode) {
+  return String(rawCode ?? "")
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, "")
+    .replace(/^(?:mã\s*(?:quà(?:\s*tặng)?)?|gift\s*code|code)\s*[:=\-]?\s*/iu, "")
+    .trim()
+    .replace(/^["'`«»()\[\]{}]+|["'`«»()\[\]{}]+$/g, "")
+    .replace(/\s+/g, "")
+    .toUpperCase();
+}
+
+function compactGiftcodeKey(code) {
+  return String(code ?? "").replace(/[\s\-_]+/g, "").toUpperCase();
+}
 
 export async function getProfile(playerId) {
   const [player, privacySettings, avatarFrameIndex] = await Promise.all([
@@ -358,9 +372,19 @@ export async function updateAvatar(
   }
 
   if (avatarFrameIndex !== undefined) {
+    const requestedFrame = Math.trunc(Number(avatarFrameIndex) || 0);
+    if (requestedFrame > 8) {
+      const fullProfile = await playerRepo.findFullProfileById(playerId);
+      const claimKeys = new Set(
+        (fullProfile?.player_one_time_claims ?? []).map((c) => c.claim_key),
+      );
+      if (!claimKeys.has(`avatar_frame_unlock:${requestedFrame}`)) {
+        throw new AppError("Bạn chưa mở khóa khung ảnh đại diện này!", 403);
+      }
+    }
     finalFrameIndex = await playerRepo.upsertPlayerAvatarFrameIndex(
       playerId,
-      avatarFrameIndex,
+      requestedFrame,
     );
     syncOnlinePlayerProfile(playerId, {
       avatarFrameIndex: finalFrameIndex,
@@ -378,18 +402,44 @@ export async function updateAvatar(
 }
 
 export async function redeemGiftcode(playerId, rawCode) {
-  const code = String(rawCode ?? "").trim().toUpperCase();
-  if (!code) {
-    throw new AppError("Vui lòng nhập mã quà tặng!", 400);
+  const cleanedCode = normalizeGiftcodeRaw(rawCode);
+  if (!cleanedCode || cleanedCode.length < 2) {
+    throw new AppError("Vui lòng nhập mã quà tặng hợp lệ!", 400);
   }
 
   const configRow = await playerRepo.findAppConfigByKey("giftcodes");
   const catalog =
-    configRow?.value && typeof configRow.value === "object"
-      ? { ...DEFAULT_GIFTCODES, ...configRow.value }
+    configRow?.value &&
+    typeof configRow.value === "object" &&
+    !Array.isArray(configRow.value)
+      ? configRow.value
       : DEFAULT_GIFTCODES;
 
-  const entry = catalog[code];
+  // Tra cứu thông minh không phân biệt hoa/thường và bỏ qua khoảng trắng / dấu gạch ngang dư
+  const targetCompact = compactGiftcodeKey(cleanedCode);
+  let matchedCanonicalKey = null;
+  let entry = null;
+
+  for (const [key, val] of Object.entries(catalog)) {
+    const upperKey = String(key).trim().toUpperCase();
+    if (upperKey === cleanedCode) {
+      matchedCanonicalKey = upperKey;
+      entry = val;
+      break;
+    }
+  }
+  if (!entry) {
+    for (const [key, val] of Object.entries(catalog)) {
+      const upperKey = String(key).trim().toUpperCase();
+      if (compactGiftcodeKey(upperKey) === targetCompact) {
+        matchedCanonicalKey = upperKey;
+        entry = val;
+        break;
+      }
+    }
+  }
+
+  const code = matchedCanonicalKey || cleanedCode;
   if (!entry || entry.active === false) {
     throw new AppError("Mã quà tặng không hợp lệ hoặc đã hết hạn!", 404);
   }

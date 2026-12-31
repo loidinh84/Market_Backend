@@ -425,8 +425,43 @@ export async function updateMemberPreferences({
   });
 }
 
+const REQUIRED_MOBILE_STICKER_PACKS = [
+  { id: "vit_non_la", name: "Vịt Nón Lá", count: 8 },
+  { id: "cu_cai_cho", name: "Củ Cải Chợ", count: 8 },
+];
+
+let ensuredMobileStickers = false;
+
+async function ensureRequiredMobileStickers() {
+  if (ensuredMobileStickers) return;
+  try {
+    for (const pack of REQUIRED_MOBILE_STICKER_PACKS) {
+      await prisma.sticker_packs.upsert({
+        where: { id: pack.id },
+        update: { name: pack.name },
+        create: { id: pack.id, name: pack.name },
+      });
+      const rows = [];
+      for (let i = 1; i <= pack.count; i++) {
+        rows.push({
+          id: `${pack.id}_${String(i).padStart(2, "0")}`,
+          pack_id: pack.id,
+        });
+      }
+      await prisma.stickers.createMany({
+        data: rows,
+        skipDuplicates: true,
+      });
+    }
+    ensuredMobileStickers = true;
+  } catch (err) {
+    console.error("[chatRepository] Failed to ensure mobile stickers:", err);
+  }
+}
+
 export async function findStickerById(stickerId) {
   if (!stickerId) return null;
+  await ensureRequiredMobileStickers();
   const stickerMap = await getOrSetCache(
     "catalog:stickers_map",
     STICKER_CACHE_TTL_MS,

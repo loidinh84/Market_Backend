@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import prisma from "../config/db.js";
 import {
   sendToSocket,
   sendToPlayer,
@@ -34,6 +35,58 @@ const customDisconnectTimers = new Map(); // playerId -> Timeout
 
 const rematchTracker = new RematchHistoryTracker();
 const dodgeTracker = new DodgePenaltyTracker();
+const customInviteCooldowns = new Map(); // `${senderId}:${targetId}` -> lastSentMs
+const CUSTOM_INVITE_COOLDOWN_MS = 2500;
+
+async function isBlockedBetween(playerA, playerB) {
+  if (!playerA || !playerB || playerA === playerB) return false;
+  const [low, high] = playerA < playerB ? [playerA, playerB] : [playerB, playerA];
+  try {
+    const row = await prisma.friendships.findUnique({
+      where: {
+        player_low_id_player_high_id: {
+          player_low_id: low,
+          player_high_id: high,
+        },
+      },
+      select: { status: true },
+    });
+    return row?.status === "blocked";
+  } catch {
+    return false;
+  }
+}
+
+async function getEffectivePenaltySeconds(playerId, nowMs = Date.now()) {
+  const ramSec = dodgeTracker.getRemainingPenaltySeconds(playerId, nowMs);
+  let dbSec = 0;
+  try {
+    const userRow = await prisma.users.findUnique({
+      where: { id: playerId },
+      select: { status: true, matchmaking_penalty_until: true },
+    });
+    if (userRow && userRow.status !== "active") {
+      return {
+        blocked: true,
+        seconds: 0,
+        reason: "Tài khoản của bạn hiện không ở trạng thái hoạt động!",
+      };
+    }
+    if (userRow?.matchmaking_penalty_until) {
+      const diffMs =
+        new Date(userRow.matchmaking_penalty_until).getTime() - nowMs;
+      if (diffMs > 0) dbSec = Math.ceil(diffMs / 1000);
+    }
+  } catch (err) {
+    console.error("[Matchmaking] Failed to read DB penalty:", err);
+  }
+  return { blocked: false, seconds: Math.max(ramSec, dbSec), reason: null };
+}
+
+export function recordMatchLeavePenalty(playerId, nowMs = Date.now()) {
+  if (!playerId) return null;
+  return dodgeTracker.recordDodge(playerId, nowMs);
+}
 
 let onMatchReadyCallback = null;
 let isPlayerInBattleFn = () => false;
@@ -484,8 +537,8 @@ function tryFormMatchFromQueue(queueKey) {
       });
     }
 
-    // Defensive check so loop terminates cleanly if pickedIds somehow emptied nothing
-    if (pickedIds.size === 0) break;
+    // Defensive check so loop terminates cleanly if no tickets were picked
+    if (!match.pickedTickets || match.pickedTickets.length === 0) break;
   }
 
   if (list.length === 0) queues.delete(queueKey);
@@ -560,10 +613,14 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      const penaltySec = dodgeTracker.getRemainingPenaltySeconds(player.id, Date.now());
-      if (penaltySec > 0) {
+      const penalty = await getEffectivePenaltySeconds(player.id, Date.now());
+      if (penalty.blocked) {
+        sendToSocket(ws, "error", { message: penalty.reason });
+        return true;
+      }
+      if (penalty.seconds > 0) {
         sendToSocket(ws, "error", {
-          message: `Bạn đang bị tạm khóa tìm trận còn ${penaltySec} giây!`,
+          message: `Bạn đang bị tạm khóa tìm trận còn ${penalty.seconds} giây!`,
         });
         return true;
       }
@@ -717,6 +774,7 @@ async function handleMessage(ws, type, payload) {
         teamMode,
         mapId,
         customConfig,
+        invitedPlayerIds: new Set(),
         isSearching: false,
         searchStartedAt: null,
         activeTicketId: null,
@@ -753,6 +811,26 @@ async function handleMessage(ws, type, payload) {
       if (room.isSearching) {
         sendToSocket(ws, "error", { message: "Tổ đội đang tìm trận, chưa thể tham gia!" });
         return true;
+      }
+
+      if (
+        room.customConfig?.isPrivate &&
+        room.hostId !== player.id &&
+        !room.invitedPlayerIds?.has(player.id)
+      ) {
+        sendToSocket(ws, "error", {
+          message: "Đây là phòng riêng tư — bạn cần được thành viên trong phòng mời!",
+        });
+        return true;
+      }
+
+      for (const m of room.members) {
+        if (await isBlockedBetween(player.id, m.player.id)) {
+          sendToSocket(ws, "error", {
+            message: "Không thể tham gia phòng này do thiết lập chặn giữa hai tài khoản!",
+          });
+          return true;
+        }
       }
 
       if (room.playType === "Ranked" && player.level < RANK_REQUIRED_LEVEL) {
@@ -921,11 +999,32 @@ async function handleMessage(ws, type, payload) {
         typeof payload.targetPlayerId === "string"
           ? payload.targetPlayerId.trim()
           : "";
-      if (!targetPlayerId || !isPlayerOnline(targetPlayerId)) {
+      if (!targetPlayerId || targetPlayerId === player.id || !isPlayerOnline(targetPlayerId)) {
         sendToSocket(ws, "error", {
           message: "Người chơi này hiện không trực tuyến!",
         });
         return true;
+      }
+
+      if (await isBlockedBetween(player.id, targetPlayerId)) {
+        sendToSocket(ws, "error", {
+          message: "Không thể gửi lời mời tới người chơi này!",
+        });
+        return true;
+      }
+
+      const cooldownKey = `${player.id}:${targetPlayerId}`;
+      const nowInviteMs = Date.now();
+      const prevInviteMs = customInviteCooldowns.get(cooldownKey) ?? 0;
+      if (nowInviteMs - prevInviteMs < CUSTOM_INVITE_COOLDOWN_MS) {
+        sendToSocket(ws, "error", {
+          message: "Vui lòng chờ vài giây trước khi mời lại người chơi này!",
+        });
+        return true;
+      }
+      customInviteCooldowns.set(cooldownKey, nowInviteMs);
+      if (room.invitedPlayerIds) {
+        room.invitedPlayerIds.add(targetPlayerId);
       }
 
       sendToPlayer(targetPlayerId, "custom_invite_received", {
@@ -1027,11 +1126,15 @@ async function handleMessage(ws, type, payload) {
             });
             return true;
           }
-          const penSec = dodgeTracker.getRemainingPenaltySeconds(m.player.id, nowMs);
-          if (penSec > 0) {
+          const pen = await getEffectivePenaltySeconds(m.player.id, nowMs);
+          if (pen.blocked) {
+            sendToSocket(ws, "error", { message: pen.reason });
+            return true;
+          }
+          if (pen.seconds > 0) {
             const who = m.player.id === player.id ? "Bạn" : (m.player.displayName || "Thành viên");
             sendToSocket(ws, "error", {
-              message: `${who} đang bị tạm khóa tìm trận còn ${penSec} giây!`,
+              message: `${who} đang bị tạm khóa tìm trận còn ${pen.seconds} giây!`,
             });
             return true;
           }
