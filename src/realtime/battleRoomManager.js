@@ -4,17 +4,19 @@ import {
   sendToSocket,
   sendToPlayer,
   isPlayerOnline,
+  syncOnlinePlayerProfile,
   registerMessageHandler,
   registerConnectHandler,
   registerDisconnectHandler,
 } from "./wsServer.js";
+import { recordMatchLeavePenalty } from "./matchmakingManager.js";
 
 const PREP_TIMEOUT_MS = 35 * 1000;
 const LOAD_TIMEOUT_MS = 12 * 1000;
 const DISCONNECT_GRACE_MS = 15 * 1000;
-const FINISH_CONFIRM_MS = 1500;
+const FINISH_CONFIRM_MS = 2500;
 const MAX_GAMEPLAY_ACTIONS_PER_SECOND = 25;
-const MAX_STATE_SYNC_PER_SECOND = 12;
+const MAX_STATE_SYNC_PER_SECOND = 24;
 const TEAM_PING_COOLDOWN_MS = 1500;
 const STICKER_COOLDOWN_MS = 2000;
 
@@ -309,6 +311,15 @@ async function settleBattleRoom(
     if (settled) {
       for (const m of room.players) {
         const myResult = settled.resultsByPlayerId[m.player.id] ?? null;
+        if (myResult?.progression) {
+          syncOnlinePlayerProfile(m.player.id, {
+            level: myResult.progression.level,
+            rankTier: myResult.progression.rankTier,
+            rankPoints: myResult.progression.rankPoints,
+          });
+        }
+        // Không gửi battle_ended muộn cho người đã rời trận 2v2 sớm (tránh đá văng trận mới của họ)
+        if (room.forfeitedPlayerIds?.has(m.player.id)) continue;
         sendToPlayer(m.player.id, "battle_ended", {
           roomId: room.roomId,
           matchId: room.matchId,
@@ -720,11 +731,24 @@ async function handleMessage(ws, type, payload) {
       }
 
       if (reportedWinner !== null && reportedWinner !== member.team) {
-        await settleBattleRoom(room.roomId, {
-          winnerTeam: reportedWinner,
-          reason: "completed",
-        });
-        return true;
+        // Chỉ kết thúc ngay khi báo thua nếu là 1v1, hoặc Host xác nhận, hoặc toàn bộ đồng đội hoạt động cùng báo thua
+        const activeTeammates = room.players.filter(
+          (m) => m.team === member.team && !room.forfeitedPlayerIds?.has(m.player.id),
+        );
+        const allTeammatesAdmitLoss = activeTeammates.every(
+          (m) => room.finishReports.get(m.player.id) === reportedWinner,
+        );
+        if (
+          room.teamMode === "1v1" ||
+          player.id === room.hostPlayerId ||
+          allTeammatesAdmitLoss
+        ) {
+          await settleBattleRoom(room.roomId, {
+            winnerTeam: reportedWinner,
+            reason: "completed",
+          });
+          return true;
+        }
       }
 
       const hostReport = room.hostPlayerId
@@ -750,18 +774,27 @@ async function handleMessage(ws, type, payload) {
         return true;
       }
 
-      // Nếu Host duy nhất báo kết quả quyết định, chốt sớm sau 1.2s nếu bên kia chưa phản hồi
-      if (!room.finishTimer) {
+      // Chống tự báo thắng 1 phía: chỉ kích hoạt hẹn giờ chốt trận nếu người báo là Host
+      // HOẶC Host hiện không còn hoạt động/đã offline.
+      const hostIsActive =
+        Boolean(room.hostPlayerId) &&
+        isPlayerOnline(room.hostPlayerId) &&
+        !room.forfeitedPlayerIds?.has(room.hostPlayerId);
+      const canArmFinishTimer =
+        player.id === room.hostPlayerId || !hostIsActive;
+
+      if (canArmFinishTimer && !room.finishTimer) {
         const isHostAuth =
           player.id === room.hostPlayerId && Boolean(payload.authoritative);
-        const waitMs = isHostAuth ? 1200 : FINISH_CONFIRM_MS;
+        const waitMs = isHostAuth ? 1500 : FINISH_CONFIRM_MS;
         room.finishTimer = setTimeout(() => {
+          room.finishTimer = null;
+          if (!battleRooms.has(room.roomId) || room.settling) return;
+          const liveHostReport = room.hostPlayerId
+            ? room.finishReports.get(room.hostPlayerId)
+            : undefined;
           const finalWinner =
-            room.hostPlayerId && room.finishReports.has(room.hostPlayerId)
-              ? room.finishReports.get(room.hostPlayerId)
-              : team1Reports.length > 0
-                ? team1Reports[0]
-                : reportedWinner;
+            liveHostReport !== undefined ? liveHostReport : reportedWinner;
           settleBattleRoom(room.roomId, {
             winnerTeam: finalWinner,
             reason: finalWinner === null ? "draw" : "completed",
@@ -779,6 +812,9 @@ async function handleMessage(ws, type, payload) {
 
       room.forfeitedPlayerIds.add(player.id);
       room.leaverPlayerIds.add(player.id);
+      if (room.playType === "Normal" || room.playType === "Ranked") {
+        recordMatchLeavePenalty(player.id, Date.now());
+      }
       if (room.disconnectTimers.has(player.id)) {
         clearTimeout(room.disconnectTimers.get(player.id));
         room.disconnectTimers.delete(player.id);
@@ -816,6 +852,8 @@ async function handleMessage(ws, type, payload) {
         message: "Bạn đã rời trận đấu. Đồng đội của bạn vẫn đang tiếp tục chiến đấu!",
       });
 
+      // Chuyển Host TRƯỚC khi phát battle_player_forfeited để Host mới tiếp quản slot ngay
+      ensureActiveHost(room);
       broadcastToRoom(
         room,
         "battle_player_forfeited",
@@ -828,8 +866,6 @@ async function handleMessage(ws, type, payload) {
         },
         player.id,
       );
-
-      ensureActiveHost(room);
       return true;
     }
 
@@ -943,7 +979,15 @@ function handleDisconnect(playerId) {
         reason: "disconnect",
       });
     } else {
+      room.forfeitedPlayerIds.add(playerId);
       room.leaverPlayerIds.add(playerId);
+      if (playerRoomId.get(playerId) === room.roomId) {
+        playerRoomId.delete(playerId);
+      }
+      if (room.playType === "Normal" || room.playType === "Ranked") {
+        recordMatchLeavePenalty(playerId, Date.now());
+      }
+      ensureActiveHost(room);
       broadcastToRoom(
         room,
         "battle_player_forfeited",
@@ -956,7 +1000,6 @@ function handleDisconnect(playerId) {
         },
         playerId,
       );
-      ensureActiveHost(room);
     }
   }, DISCONNECT_GRACE_MS);
 

@@ -53,12 +53,12 @@ const GACHA_REWARDS = [
     weight: 50,
   },
 
-  // Epic (6%)
+  // Epic (6% — thay trang phục đang khóa bằng tài nguyên & thẻ hữu dụng)
   {
     rarity: "Epic",
-    reward_type: "skin",
-    reward_ref: "hat_pink",
-    amount: 1,
+    reward_type: "rau",
+    reward_ref: null,
+    amount: 35,
     weight: 35,
   },
   {
@@ -69,7 +69,7 @@ const GACHA_REWARDS = [
     weight: 25,
   },
 
-  // Legendary (2% — và đảm bảo 100% khi chạm Pity 50!)
+  // Legendary (2% — và đảm bảo 100% nhận Tiểu thương hiếm khi chạm Pity 50!)
   {
     rarity: "Legendary",
     reward_type: "character",
@@ -79,8 +79,8 @@ const GACHA_REWARDS = [
   },
   {
     rarity: "Legendary",
-    reward_type: "skin",
-    reward_ref: "skin_night_violet",
+    reward_type: "character",
+    reward_ref: "5",
     amount: 1,
     weight: 10,
   },
@@ -108,26 +108,29 @@ const SHOP_ITEM_PRICES = {
 };
 
 const STICKER_PACK_COUNTS = [
+  { id: "vit_non_la", name: "Vịt Nón Lá", count: 8 },
+  { id: "cu_cai_cho", name: "Củ Cải Chợ", count: 8 },
   { id: "capybara", name: "Capybara", count: 24 },
   { id: "duck", name: "Vịt Vàng", count: 20 },
   { id: "pochacco", name: "Pochacco", count: 6 },
 ];
 
 const CHAT_MODERATION_CONFIG = {
-  mode: "mask",
+  mode: "block",
   maxMessageLength: 300,
   extraBlockedPhrases: [],
   extraCensoredWords: [],
 };
 
 const GACHA_TICKET_PRICE = {
-  coins: 100,
-  rau: 10,
+  coins: 300,
+  rau: 20,
 };
 
 const DEFAULT_GIFTCODES = {
   CHOXUAN2026: { coins: 2000, rau: 0, gachaTickets: 0, active: true },
-  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 0, active: true },
+  TANTHU2026: { coins: 1000, rau: 50, gachaTickets: 1, active: true },
+  CHOMOI2026: { coins: 1500, rau: 30, gachaTickets: 1, active: true },
 };
 
 // Nhân vật bổ sung được đồng bộ tự động qua seed (id >= 5 tránh xung đột code với 0..4 sẵn có trong DB)

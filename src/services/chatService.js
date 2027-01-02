@@ -1,6 +1,10 @@
 import crypto from "crypto";
 import { AppError } from "../utils/appError.js";
-import { moderateChatMessage } from "../utils/chatModeration.js";
+import {
+  moderateChatMessage,
+  sanitizeHistoricalChatText,
+  warmModerationConfigCache,
+} from "../utils/chatModeration.js";
 import * as chatRepo from "../repositories/chatRepository.js";
 import * as friendRepo from "../repositories/friendRepository.js";
 import {
@@ -31,7 +35,8 @@ function formatPeer(peer) {
   };
 }
 
-export function formatMessage(row, viewerId = null) {
+export function formatMessage(row, viewerId = null, remoteConfig = null) {
+  const sanitized = sanitizeHistoricalChatText(row.text ?? null, remoteConfig);
   return {
     id: row.id.toString(),
     conversationId: row.conversation_id,
@@ -39,9 +44,10 @@ export function formatMessage(row, viewerId = null) {
     senderName: row.players?.display_name ?? "Người chơi",
     senderCode: row.players?.player_code ?? "",
     senderAvatarStyleIndex: row.players?.avatar_style_index ?? 0,
-    text: row.text ?? null,
+    text: sanitized.text,
     stickerId: row.sticker_id ?? null,
     isSelf: viewerId ? row.sender_id === viewerId : false,
+    moderatedHidden: sanitized.hidden,
     createdAt: row.created_at,
   };
 }
@@ -68,10 +74,11 @@ async function assertAcceptedFriendship(playerId, friendPlayerId) {
 }
 
 export async function listDirectConversations(playerId) {
-  const [friendships, memberRows, unreadMap] = await Promise.all([
+  const [friendships, memberRows, unreadMap, remoteConfig] = await Promise.all([
     friendRepo.findAllPlayerFriendships(playerId),
     chatRepo.findDirectConversationsForPlayer(playerId),
     chatRepo.getUnreadCountsByConversation(playerId),
+    warmModerationConfigCache(),
   ]);
 
   const acceptedFriendIds = new Set();
@@ -112,7 +119,9 @@ export async function listDirectConversations(playerId) {
         ? m.last_read_message_id.toString()
         : null,
       unreadCount: unreadMap.get(conv.id) ?? 0,
-      lastMessage: lastMsgRow ? formatMessage(lastMsgRow, playerId) : null,
+      lastMessage: lastMsgRow
+        ? formatMessage(lastMsgRow, playerId, remoteConfig)
+        : null,
       updatedAt: lastMsgRow?.created_at ?? conv.created_at,
     });
   }
@@ -157,9 +166,10 @@ export async function openDirectConversation({
 }) {
   await assertAcceptedFriendship(playerId, friendPlayerId);
 
-  const [peer, conversation] = await Promise.all([
+  const [peer, conversation, remoteConfig] = await Promise.all([
     friendRepo.findPlayerById(friendPlayerId),
     chatRepo.findOrCreateDirectConversation(playerId, friendPlayerId),
+    warmModerationConfigCache(),
   ]);
 
   if (!peer) {
@@ -189,7 +199,7 @@ export async function openDirectConversation({
   return {
     conversationId: conversation.id,
     friend: formatPeer(peer),
-    messages: page.rows.map((r) => formatMessage(r, playerId)),
+    messages: page.rows.map((r) => formatMessage(r, playerId, remoteConfig)),
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };
@@ -215,16 +225,19 @@ export async function getConversationMessages({
     throw new AppError("Không thể xem cuộc trò chuyện với người đã chặn!", 403);
   }
 
-  const page = await chatRepo.listMessages({
-    conversationId,
-    beforeId,
-    limit,
-  });
+  const [page, remoteConfig] = await Promise.all([
+    chatRepo.listMessages({
+      conversationId,
+      beforeId,
+      limit,
+    }),
+    warmModerationConfigCache(),
+  ]);
 
   return {
     conversationId,
     friendId: peerId,
-    messages: page.rows.map((r) => formatMessage(r, playerId)),
+    messages: page.rows.map((r) => formatMessage(r, playerId, remoteConfig)),
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };
@@ -389,9 +402,10 @@ export async function getWorldMessages({
   beforeId = null,
   limit = 40,
 }) {
-  const [worldConv, blockedIds] = await Promise.all([
+  const [worldConv, blockedIds, remoteConfig] = await Promise.all([
     chatRepo.findOrCreateWorldConversation(),
     chatRepo.findBlockedPeerIds(playerId),
+    warmModerationConfigCache(),
   ]);
 
   const page = await chatRepo.listMessages({
@@ -405,7 +419,7 @@ export async function getWorldMessages({
     conversationId: worldConv.id,
     channel: "world",
     onlineCount: getOnlineCount(),
-    messages: page.rows.map((r) => formatMessage(r, playerId)),
+    messages: page.rows.map((r) => formatMessage(r, playerId, remoteConfig)),
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };
@@ -531,7 +545,10 @@ export async function getTeamMessages({
     };
   }
 
-  const blockedIds = await chatRepo.findBlockedPeerIds(playerId);
+  const [blockedIds, remoteConfig] = await Promise.all([
+    chatRepo.findBlockedPeerIds(playerId),
+    warmModerationConfigCache(),
+  ]);
   const page = await chatRepo.listMessages({
     conversationId: ctx.teamConversationId,
     beforeId,
@@ -547,7 +564,7 @@ export async function getTeamMessages({
     team: ctx.team,
     conversationId: ctx.teamConversationId,
     channel: "team",
-    messages: page.rows.map((r) => formatMessage(r, playerId)),
+    messages: page.rows.map((r) => formatMessage(r, playerId, remoteConfig)),
     hasMore: page.hasMore,
     nextBeforeId: page.nextBeforeId,
   };

@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import * as systemService from "../services/systemService.js";
 import * as pushNotificationService from "../services/pushNotificationService.js";
-import { broadcastToAll, getOnlineCount, isPlayerOnline, sendToPlayer } from "../realtime/wsServer.js";
+import {
+  broadcastToAll,
+  getOnlineCount,
+  isPlayerOnline,
+  kickPlayerSocket,
+  sendToPlayer,
+} from "../realtime/wsServer.js";
+import { invalidateUserStatusCache } from "../middlewares/authMiddleware.js";
 import { forceTerminateBattleRoom, getActiveBattleRoomCount } from "../realtime/battleRoomManager.js";
 import { AppError } from "../utils/appError.js";
 
@@ -171,4 +178,27 @@ export async function forceCloseMatch(req, res) {
     "Trận đấu đã bị Ban Quản Trị ngắt.";
   const result = forceTerminateBattleRoom(matchId, reason);
   res.status(200).json({ success: true, data: result });
+}
+
+const kickPlayerSchema = z.object({
+  playerId: z.string().uuid("playerId không hợp lệ!"),
+  reason: z
+    .string()
+    .trim()
+    .max(150)
+    .optional()
+    .default("Tài khoản của bạn đã bị khóa hoặc ngắt kết nối bởi Ban Quản Trị."),
+});
+
+export async function kickPlayer(req, res) {
+  if (!hasValidAdminKey(req)) {
+    throw new AppError("Không có quyền ngắt kết nối người chơi!", 403);
+  }
+  const { playerId, reason } = kickPlayerSchema.parse(req.body);
+  invalidateUserStatusCache(playerId);
+  const kicked = kickPlayerSocket(playerId, reason, 4003);
+  res.status(200).json({
+    success: true,
+    data: { playerId, kicked },
+  });
 }

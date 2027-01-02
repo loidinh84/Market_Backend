@@ -7,7 +7,22 @@ export async function getBootstrapData() {
 
   const [configs, characters, skins, items, maps, rankTiers, currentSeason] =
     await Promise.all([
-      prisma.app_config.findMany(),
+      prisma.app_config.findMany({
+        where: {
+          NOT: [
+            {
+              key: {
+                in: ["giftcodes", "chat_abuse_reports", "system_broadcasts"],
+              },
+            },
+            { key: { startsWith: "duo_affinity:" } },
+            { key: { startsWith: "player_privacy:" } },
+            { key: { startsWith: "player_avatar_frame:" } },
+            { key: { startsWith: "match_report:" } },
+            { key: { startsWith: "match_like:" } },
+          ],
+        },
+      }),
       prisma.characters.findMany({
         orderBy: { id: "asc" },
       }),

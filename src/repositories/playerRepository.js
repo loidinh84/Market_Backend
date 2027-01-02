@@ -12,6 +12,9 @@ export function findFullProfileById(playerId) {
         select: {
           id: true,
           username: true,
+          email: true,
+          password_hash: true,
+          google_sub: true,
           status: true,
           matchmaking_penalty_until: true,
         },

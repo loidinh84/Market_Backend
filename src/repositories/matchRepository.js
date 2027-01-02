@@ -2,11 +2,17 @@ import prisma from "../config/db.js";
 import { AppError } from "../utils/appError.js";
 import { getOrSetCache } from "../utils/memoryCache.js";
 import { addCurrencyInTx } from "./economyRepository.js";
-import { applyPartyFriendBonus } from "../services/matchService.js";
+import {
+  FIRST_WIN_HERO_CANDIDATES,
+  WIN_BONUS_ITEM_POOL,
+  applyPartyFriendBonus,
+  getVietnamDateKey,
+} from "../services/matchService.js";
 import {
   addPairAffinity,
   AFFINITY_MATCH_2V2_DELTA,
 } from "../services/affinityService.js";
+import { syncOnlinePlayerProfile } from "../realtime/wsServer.js";
 import {
   DEFAULT_1V1_MAP_ID,
   MAPS_2V2_ONLY_IDS,
@@ -80,6 +86,32 @@ export function startMatchInTx({
   itemIds,
 }) {
   return prisma.$transaction(async (tx) => {
+    // Chặn mở song song nhiều trận Bot để farm: tự đóng các trận Bot cũ chưa kết thúc của chính người chơi này
+    if (playType === "Bot") {
+      const openBotParticipations = await tx.match_participants.findMany({
+        where: {
+          player_id: playerId,
+          matches: {
+            play_type: "Bot",
+            ended_at: null,
+          },
+        },
+        select: { match_id: true },
+      });
+      if (openBotParticipations.length > 0) {
+        const openIds = openBotParticipations.map((r) => r.match_id);
+        const closedAt = new Date();
+        await tx.matches.updateMany({
+          where: { id: { in: openIds }, ended_at: null },
+          data: { ended_at: closedAt, winner_team: 2 },
+        });
+        await tx.match_participants.updateMany({
+          where: { match_id: { in: openIds }, player_id: playerId },
+          data: { result: "left" },
+        });
+      }
+    }
+
     for (const itemId of itemIds) {
       const consumed = await tx.player_inventory.updateMany({
         where: {
@@ -182,6 +214,134 @@ function mergeCustomConfigWithSummary(existingConfig, summary, rpByPlayerId = nu
   return base;
 }
 
+/**
+ * Cấp thưởng bổ sung sau trận thắng (Thắng trận đầu mở khóa tiểu thương miễn phí + Vé rương,
+ * Thắng trận đầu mỗi ngày +1 Vé rương & +10 Rau & +100 Vàng, Mốc thắng +Vé rương / Vật phẩm bổ trợ).
+ * Idempotent bằng player_one_time_claims và không áp dụng cho phòng Custom.
+ */
+async function grantPostMatchBonusRewardsInTx(
+  tx,
+  { matchId, playerId, playType, result, nextTotalWins, outcome, endedAt },
+) {
+  const bonus = {
+    extraCoins: 0,
+    extraRau: 0,
+    gachaTicketsDelta: 0,
+    bonusItemId: null,
+    bonusItemAmount: 0,
+    unlockedCharacterId: null,
+    firstWinHeroApplied: false,
+    firstWinOfDayApplied: false,
+    milestoneTicketApplied: false,
+    bonusReasonLabel: "",
+  };
+
+  if (playType === "Custom" || result !== "win") {
+    return bonus;
+  }
+
+  const todayKey = getVietnamDateKey(endedAt);
+  const firstWinHeroKey = "milestone:first_win_hero";
+  const firstWinDayKey = `first_win_day:${todayKey}`;
+
+  const [existingHeroClaim, existingDayClaim] = await Promise.all([
+    tx.player_one_time_claims.findUnique({
+      where: {
+        player_id_claim_key: { player_id: playerId, claim_key: firstWinHeroKey },
+      },
+    }),
+    tx.player_one_time_claims.findUnique({
+      where: {
+        player_id_claim_key: { player_id: playerId, claim_key: firstWinDayKey },
+      },
+    }),
+  ]);
+
+  const reasonParts = [];
+
+  // 1. Thắng trận đầu tiên -> Mở khóa miễn phí nhân vật đồng hành đầu tiên (Chú Tư Bán Cá, fallback Bé Ba) + 1 Vé rương
+  if (!existingHeroClaim) {
+    await tx.player_one_time_claims.create({
+      data: { player_id: playerId, claim_key: firstWinHeroKey },
+    });
+    bonus.firstWinHeroApplied = true;
+
+    const ownedRows = await tx.player_characters.findMany({
+      where: {
+        player_id: playerId,
+        character_id: { in: FIRST_WIN_HERO_CANDIDATES },
+      },
+      select: { character_id: true },
+    });
+    const ownedSet = new Set(ownedRows.map((r) => r.character_id));
+    const candidateId = FIRST_WIN_HERO_CANDIDATES.find((cid) => !ownedSet.has(cid)) ?? null;
+
+    if (candidateId !== null) {
+      await tx.player_characters.create({
+        data: { player_id: playerId, character_id: candidateId },
+      });
+      bonus.unlockedCharacterId = candidateId;
+      bonus.gachaTicketsDelta += 1;
+      reasonParts.push("Thưởng Thắng Trận Đầu: Tặng tiểu thương mới & +1 Vé rương!");
+    } else {
+      bonus.gachaTicketsDelta += 2;
+      bonus.extraCoins += 300;
+      reasonParts.push("Thưởng Thắng Trận Đầu: +2 Vé rương & +300 Vàng!");
+    }
+  }
+
+  // 2. Thắng trận đầu ngày (giờ VN) -> +1 Vé rương, +10 Rau, +100 Vàng
+  if (!existingDayClaim) {
+    await tx.player_one_time_claims.create({
+      data: { player_id: playerId, claim_key: firstWinDayKey },
+    });
+    bonus.firstWinOfDayApplied = true;
+    bonus.gachaTicketsDelta += 1;
+    bonus.extraRau += 10;
+    bonus.extraCoins += 100;
+    reasonParts.push("Thắng Đầu Ngày (+1 Vé · +10 Rau · +100 Vàng)");
+  }
+
+  // 3. Mốc thắng định kỳ: mỗi mốc 3 trận thắng tặng +1 Vé rương (tránh chồng nếu vừa nhận thưởng đầu tiên)
+  const winsCount = Math.max(1, Number(nextTotalWins) || 1);
+  if (winsCount % 3 === 0 && !bonus.firstWinHeroApplied) {
+    bonus.milestoneTicketApplied = true;
+    bonus.gachaTicketsDelta += 1;
+    reasonParts.push(`Mốc ${winsCount} trận thắng (+1 Vé rương)`);
+  }
+
+  // 4. Mỗi 2 trận thắng tặng +1 vật phẩm bổ trợ vào túi đồ
+  if (winsCount % 2 === 0 && WIN_BONUS_ITEM_POOL.length > 0) {
+    const pickItemId = WIN_BONUS_ITEM_POOL[(Math.floor(winsCount / 2) - 1) % WIN_BONUS_ITEM_POOL.length];
+    const itemExists = await tx.items.findUnique({
+      where: { id: pickItemId },
+      select: { id: true },
+    });
+    if (itemExists) {
+      await tx.player_inventory.upsert({
+        where: {
+          player_id_item_id: { player_id: playerId, item_id: pickItemId },
+        },
+        update: {
+          quantity: { increment: 1 },
+          last_received_at: endedAt,
+        },
+        create: {
+          player_id: playerId,
+          item_id: pickItemId,
+          quantity: 1,
+          last_received_at: endedAt,
+        },
+      });
+      bonus.bonusItemId = pickItemId;
+      bonus.bonusItemAmount = 1;
+    }
+  }
+
+  bonus.bonusReasonLabel = reasonParts.join(" · ");
+  return bonus;
+}
+
 export function finishMatchInTx({
   matchId,
   playerId,
@@ -216,7 +376,7 @@ export function finishMatchInTx({
       }
 
       const endedAt = new Date();
-      const MIN_REWARD_DURATION_MS = 15 * 1000;
+      const MIN_REWARD_DURATION_MS = 20 * 1000;
       const durationMs = endedAt.getTime() - match.started_at.getTime();
       if (result !== "left" && durationMs < MIN_REWARD_DURATION_MS) {
         throw new AppError(
@@ -256,6 +416,7 @@ export function finishMatchInTx({
             exp: true,
             coins: true,
             rau: true,
+            gacha_tickets: true,
             rank_tier: true,
             rank_points: true,
             highest_rank_tier: true,
@@ -272,6 +433,25 @@ export function finishMatchInTx({
         player,
         rankTiers,
       });
+
+      const isCountedMatch = match.play_type !== "Custom";
+      const nextTotalWins =
+        isCountedMatch && result === "win"
+          ? Number(player.total_wins || 0) + 1
+          : Number(player.total_wins || 0);
+
+      const bonus = await grantPostMatchBonusRewardsInTx(tx, {
+        matchId,
+        playerId,
+        playType: match.play_type,
+        result,
+        nextTotalWins,
+        outcome,
+        endedAt,
+      });
+
+      const totalCoinsDelta = outcome.coinsDelta + bonus.extraCoins;
+      const totalRauDelta = outcome.rauDelta + bonus.extraRau;
 
       if (summary) {
         await tx.matches.update({
@@ -293,15 +473,14 @@ export function finishMatchInTx({
         },
         data: {
           result,
-          coins_delta: outcome.coinsDelta,
-          rau_delta: outcome.rauDelta,
+          coins_delta: totalCoinsDelta,
+          rau_delta: totalRauDelta,
           exp_delta: outcome.expDelta,
           rp_delta: outcome.rpDelta,
         },
       });
 
-      const isCountedMatch = match.play_type !== "Custom";
-      await tx.players.update({
+      const updatedPlayerRow = await tx.players.update({
         where: { id: playerId },
         data: {
           level: outcome.nextLevel,
@@ -309,6 +488,10 @@ export function finishMatchInTx({
           rank_points: outcome.nextRankPoints,
           rank_tier: outcome.nextRankTier,
           highest_rank_tier: outcome.nextHighestRankTier,
+          gacha_tickets:
+            bonus.gachaTicketsDelta > 0
+              ? { increment: bonus.gachaTicketsDelta }
+              : undefined,
           total_matches: isCountedMatch
             ? { increment: 1 }
             : player.total_matches,
@@ -318,16 +501,22 @@ export function finishMatchInTx({
               : player.total_wins,
           updated_at: new Date(),
         },
+        select: {
+          coins: true,
+          rau: true,
+          gacha_tickets: true,
+        },
       });
 
-      let latestCoins = Number(player.coins);
-      let latestRau = Number(player.rau);
+      let latestCoins = Number(updatedPlayerRow.coins);
+      let latestRau = Number(updatedPlayerRow.rau);
+      const latestTickets = Number(updatedPlayerRow.gacha_tickets ?? 0);
 
-      if (outcome.coinsDelta > 0) {
+      if (totalCoinsDelta > 0) {
         const resCoins = await addCurrencyInTx(tx, {
           playerId,
           currency: "coins",
-          amount: outcome.coinsDelta,
+          amount: totalCoinsDelta,
           reason: "match_reward",
           refType: "match",
           refId: matchId,
@@ -337,16 +526,44 @@ export function finishMatchInTx({
         latestRau = resCoins.rau;
       }
 
+      if (totalRauDelta > 0) {
+        const resRau = await addCurrencyInTx(tx, {
+          playerId,
+          currency: "rau",
+          amount: totalRauDelta,
+          reason: "match_reward",
+          refType: "match",
+          refId: matchId,
+          idempotencyKey: `match_reward:${matchId}:${playerId}:rau`,
+        });
+        latestCoins = resRau.coins;
+        latestRau = resRau.rau;
+      }
+
+      syncOnlinePlayerProfile(playerId, {
+        level: outcome.nextLevel,
+        rankTier: outcome.nextRankTier,
+        rankPoints: outcome.nextRankPoints,
+      });
+
       return {
         matchId,
         playType: match.play_type,
         result,
         endedAt,
         rewards: {
-          coinsDelta: outcome.coinsDelta,
-          rauDelta: outcome.rauDelta,
+          coinsDelta: totalCoinsDelta,
+          rauDelta: totalRauDelta,
           expDelta: outcome.expDelta,
           rpDelta: outcome.rpDelta,
+          gachaTicketsDelta: bonus.gachaTicketsDelta,
+          bonusItemId: bonus.bonusItemId,
+          bonusItemAmount: bonus.bonusItemAmount,
+          unlockedCharacterId: bonus.unlockedCharacterId,
+          firstWinHeroApplied: bonus.firstWinHeroApplied,
+          firstWinOfDayApplied: bonus.firstWinOfDayApplied,
+          milestoneTicketApplied: bonus.milestoneTicketApplied,
+          bonusReasonLabel: bonus.bonusReasonLabel,
         },
         progression: {
           level: outcome.nextLevel,
@@ -360,6 +577,7 @@ export function finishMatchInTx({
         balance: {
           coins: latestCoins,
           rau: latestRau,
+          gachaTickets: latestTickets,
         },
       };
     },
@@ -509,7 +727,7 @@ export function savePvpLoadoutInTx({
         .filter((id) => typeof id === "string" && id.trim().length > 0)
         .map((id) => id.trim()),
     ),
-  ].slice(0, 3);
+  ].slice(0, 4);
 
   return prisma.$transaction(async (tx) => {
     const [player, ownedChars, validBattleItems] = await Promise.all([
@@ -643,11 +861,11 @@ export async function settlePvpMatchInTx({
         findCachedRankTiers(),
       ]);
 
-      const MIN_REWARD_DURATION_MS = 15 * 1000;
+      const MIN_REWARD_DURATION_MS = 20 * 1000;
       const durationMs = endedAt.getTime() - match.started_at.getTime();
-      const grantRewards =
-        leaverSet.size > 0 || durationMs >= MIN_REWARD_DURATION_MS;
-      const isCountedMatch = match.play_type !== "Custom";
+      // Chống cày thuê / đầu hàng giây thứ 0 để bơm RP & Vàng: chỉ phát thưởng thắng nếu trận đủ tối thiểu 20s
+      const grantWinRewards = durationMs >= MIN_REWARD_DURATION_MS;
+      const isCountedMatch = match.play_type !== "Custom" && (grantWinRewards || leaverSet.size > 0);
 
       const friendDuoPlayerIds = new Set();
       if (match.team_mode === "2v2") {
@@ -711,7 +929,11 @@ export async function settlePvpMatchInTx({
           rankTiers,
         });
 
-        const baseOutcome = grantRewards
+        // Người bỏ trận luôn chịu phạt RP dù trận dưới 20s; người còn lại chỉ nhận thưởng khi trận đủ tối thiểu 20s
+        const grantForThisPlayer =
+          result === "left" ? true : grantWinRewards;
+
+        const baseOutcome = grantForThisPlayer
           ? rawOutcome
           : {
               ...rawOutcome,
@@ -728,6 +950,36 @@ export async function settlePvpMatchInTx({
 
         const isFriendDuo = friendDuoPlayerIds.has(p.player_id.toLowerCase());
         const outcome = applyPartyBonusFn(baseOutcome, isFriendDuo);
+        const nextTotalWins =
+          isCountedMatch && grantWinRewards && result === "win"
+            ? Number(player.total_wins || 0) + 1
+            : Number(player.total_wins || 0);
+
+        const bonus = grantWinRewards
+          ? await grantPostMatchBonusRewardsInTx(tx, {
+              matchId,
+              playerId: p.player_id,
+              playType: match.play_type,
+              result,
+              nextTotalWins,
+              outcome,
+              endedAt,
+            })
+          : {
+              extraCoins: 0,
+              extraRau: 0,
+              gachaTicketsDelta: 0,
+              bonusItemId: null,
+              bonusItemAmount: 0,
+              unlockedCharacterId: null,
+              firstWinHeroApplied: false,
+              firstWinOfDayApplied: false,
+              milestoneTicketApplied: false,
+              bonusReasonLabel: "",
+            };
+
+        const totalCoinsDelta = outcome.coinsDelta + bonus.extraCoins;
+        const totalRauDelta = outcome.rauDelta + bonus.extraRau;
 
         await tx.match_participants.update({
           where: {
@@ -738,14 +990,14 @@ export async function settlePvpMatchInTx({
           },
           data: {
             result,
-            coins_delta: outcome.coinsDelta,
-            rau_delta: outcome.rauDelta,
+            coins_delta: totalCoinsDelta,
+            rau_delta: totalRauDelta,
             exp_delta: outcome.expDelta,
             rp_delta: outcome.rpDelta,
           },
         });
 
-        await tx.players.update({
+        const updatedPlayerRow = await tx.players.update({
           where: { id: p.player_id },
           data: {
             level: outcome.nextLevel,
@@ -753,6 +1005,10 @@ export async function settlePvpMatchInTx({
             rank_points: outcome.nextRankPoints,
             rank_tier: outcome.nextRankTier,
             highest_rank_tier: outcome.nextHighestRankTier,
+            gacha_tickets:
+              bonus.gachaTicketsDelta > 0
+                ? { increment: bonus.gachaTicketsDelta }
+                : undefined,
             total_matches: isCountedMatch
               ? { increment: 1 }
               : player.total_matches,
@@ -762,16 +1018,22 @@ export async function settlePvpMatchInTx({
                 : player.total_wins,
             updated_at: endedAt,
           },
+          select: {
+            coins: true,
+            rau: true,
+            gacha_tickets: true,
+          },
         });
 
-        let latestCoins = Number(player.coins);
-        let latestRau = Number(player.rau);
+        let latestCoins = Number(updatedPlayerRow.coins);
+        let latestRau = Number(updatedPlayerRow.rau);
+        const latestTickets = Number(updatedPlayerRow.gacha_tickets ?? 0);
 
-        if (outcome.coinsDelta > 0) {
+        if (totalCoinsDelta > 0) {
           const resCoins = await addCurrencyInTx(tx, {
             playerId: p.player_id,
             currency: "coins",
-            amount: outcome.coinsDelta,
+            amount: totalCoinsDelta,
             reason: "match_reward",
             refType: "match",
             refId: matchId,
@@ -779,6 +1041,20 @@ export async function settlePvpMatchInTx({
           });
           latestCoins = resCoins.coins;
           latestRau = resCoins.rau;
+        }
+
+        if (totalRauDelta > 0) {
+          const resRau = await addCurrencyInTx(tx, {
+            playerId: p.player_id,
+            currency: "rau",
+            amount: totalRauDelta,
+            reason: "match_reward",
+            refType: "match",
+            refId: matchId,
+            idempotencyKey: `match_reward:${matchId}:${p.player_id}:rau`,
+          });
+          latestCoins = resRau.coins;
+          latestRau = resRau.rau;
         }
 
         resultsByPlayerId[p.player_id] = {
@@ -789,10 +1065,18 @@ export async function settlePvpMatchInTx({
           result,
           endedAt,
           rewards: {
-            coinsDelta: outcome.coinsDelta,
-            rauDelta: outcome.rauDelta,
+            coinsDelta: totalCoinsDelta,
+            rauDelta: totalRauDelta,
             expDelta: outcome.expDelta,
             rpDelta: outcome.rpDelta,
+            gachaTicketsDelta: bonus.gachaTicketsDelta,
+            bonusItemId: bonus.bonusItemId,
+            bonusItemAmount: bonus.bonusItemAmount,
+            unlockedCharacterId: bonus.unlockedCharacterId,
+            firstWinHeroApplied: bonus.firstWinHeroApplied,
+            firstWinOfDayApplied: bonus.firstWinOfDayApplied,
+            milestoneTicketApplied: bonus.milestoneTicketApplied,
+            bonusReasonLabel: bonus.bonusReasonLabel,
             partyBonusApplied: Boolean(outcome.partyBonusApplied),
             partyBonusCoins: outcome.partyBonusCoins ?? 0,
             partyBonusExp: outcome.partyBonusExp ?? 0,
@@ -809,6 +1093,7 @@ export async function settlePvpMatchInTx({
           balance: {
             coins: latestCoins,
             rau: latestRau,
+            gachaTickets: latestTickets,
           },
         };
       }
@@ -831,10 +1116,14 @@ export async function settlePvpMatchInTx({
       }
 
       const duoAffinityPairs = [];
-      if (match.team_mode === "2v2") {
+      if (
+        match.team_mode === "2v2" &&
+        match.play_type !== "Custom" &&
+        grantWinRewards
+      ) {
         const teamRealPlayers = new Map();
         for (const p of participants) {
-          if (p.is_spectator || !p.player_id) continue;
+          if (p.is_spectator || !p.player_id || leaverSet.has(p.player_id)) continue;
           if (!teamRealPlayers.has(p.team)) teamRealPlayers.set(p.team, []);
           teamRealPlayers.get(p.team).push(p.player_id);
         }
